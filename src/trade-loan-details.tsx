@@ -1,9 +1,6 @@
 import React,{useEffect,useId,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import ExpectedCollateral from './ExpectedCollateral';
-import {CollateralShortfallFields,shortfallMinimum} from './CollateralShortfallFields';
-import {canApproveShortfall} from '../lib/collateral-shortfall.js';
-import TB from '../lib/engine.js';
 import TradeFlowForm,{tradeFlowLabels} from './TradeFlowForm';
 import TradeReplacementForm,{tradeReplacementLabels} from './TradeReplacementForm';
 import {tradeViewUrl} from '../lib/collateral-trade.js';
@@ -90,26 +87,7 @@ function TradeProgress({data,loan,tradeCheck,requiresTermsAcceptance=false}){
  </section>;
 }
 
-function TradeCollateralException({loan,application,onApprove,saving}){
- const [error,setError]=useState('');
- const original=loan.collateralException?.original??loan.collateralRequired??TB.collateralRequired(application,loan.principal,loan.rules);
- if(!original)return null;
- return <details><summary>Approve reduced collateral</summary>
-  <form className='stack tight' onSubmit={event=>{
-   event.preventDefault();
-   const fields=new FormData(event.currentTarget);
-   try{const minimum=shortfallMinimum(fields.get('collateralMinimum'));setError('');onApprove({loanId:loan.id,collateralMinimum:minimum,reason:fields.get('reason')});}catch(e){setError(e.message);}
-  }}>
-   <p>{loan.reference} · Approved loan {money(loan.principal)}</p>
-   <CollateralShortfallFields original={original} credited={TB.collateralValue(application,loan.rules).credited} previous={loan.collateralException?.minimum}/>
-   <label className='field'><span>Reason for the collateral exception</span><input name='reason' required maxLength={1000}/></label>
-   {error&&<p role='alert'>{error}</p>}
-   <button className='secondary' disabled={saving}>Approve reduced collateral</button>
-  </form>
- </details>;
-}
-
-export function TradeLoanDetails({model,onOpen=()=>{},onRefresh=()=>{},onLinkExisting=()=>{},onApproveShortfall=()=>{},onSelect=()=>{},onBeginReview=()=>{},onCancelReview=()=>{},onSubmitReview=()=>{},onSaveApiKey=async()=>false}){
+export function TradeLoanDetails({model,onOpen=()=>{},onRefresh=()=>{},onLinkExisting=()=>{},onSelect=()=>{},onBeginReview=()=>{},onCancelReview=()=>{},onSubmitReview=()=>{},onSaveApiKey=async()=>false}){
  const reviewFeedback=useRef(null);
  useEffect(()=>{if(!model.reviewError)return;const node=reviewFeedback.current;node?.focus({preventScroll:true});node?.scrollIntoView?.({block:'nearest',inline:'nearest'});},[model.reviewError]);
  const loans=tradeDetailLoans(model.data),loan=loans.find(record=>record.id===model.selectedLoanId);
@@ -173,6 +151,11 @@ export function TradeLoanDetails({model,onOpen=()=>{},onRefresh=()=>{},onLinkExi
      {loan.collateralConfirmed&&!flow&&<p className='notice'>Collateral was already recorded for this request. Staff must reconcile that collateral before a new trade can proceed. Do not place the same collateral again.</p>}
      {!needsReconciliation&&loan.status==='approved'&&!termsAccepted&&<p className='notice amber'>{!flow?.stage?'The borrower reviews and accepts the approved loan terms in the first collateral placement step.':'Return to collateral placement in this menu so the borrower can review and accept the current terms.'}</p>}
      {!needsReconciliation&&(flow||loan.status==='approved'&&!loan.collateralConfirmed)&&<TradeProgress data={model.data} loan={loan} tradeCheck={matchingCheck} requiresTermsAcceptance={requiresTermsAcceptance}/>}
+     {flow?.fundsAdded?.shortfall&&<section className='notice' aria-label='Trade collateral shortfall'><strong>Collateral shortfall approved for this trade</strong>
+      <p>Required {money(flow.fundsAdded.shortfall.required)} · Verified {money(flow.fundsAdded.credited)} · Credited shortfall {money(flow.fundsAdded.shortfall.creditGap)}</p>
+      {flow.fundsAdded.shortfall.cashGap>0&&<p>Cash offered {money(flow.fundsAdded.cash)} of {money(flow.fundsAdded.shortfall.proposedCash)} proposed.</p>}
+      <p>{actor(model.data,loan,flow.fundsAdded.by)} · {date(flow.fundsAdded.at)} · {flow.fundsAdded.shortfall.reason}</p>
+     </section>}
      {invalidReason&&<p role='status' className='notice amber'>{invalidReason}</p>}
      {(flow?.manualItemReviewRequired||flow?.collateralReviewed?.manualItemReviewRequired)&&<p className='notice amber'>Some collateral items require manual identification. Match their Torn item names and IDs with the expected checklist and record the mapping and values in the review notes.</p>}
      {completion&&<section aria-label={needsReconciliation?'Saved completed-transfer evidence':'Completed loan trade'}><h3>{needsReconciliation?'Saved completed-transfer evidence':manualCompletion?'Trade ticket completed':'Completed transfer verified'}</h3><p>{needsReconciliation?'The saved transfer evidence and application status do not agree. Funding remains unresolved until staff reconciles the records.':manualCompletion?'The application’s trade ticket is closed. The loan is active for repayments.':'This application is now a funded loan.'}</p><dl className='breakdown'>
@@ -197,8 +180,7 @@ export function TradeLoanDetails({model,onOpen=()=>{},onRefresh=()=>{},onLinkExi
      {!review&&<div className='actions'>{primaryActions.filter(action=>eligible[action]).map(action=><button type='button' key={action} className='primary' disabled={saving} onClick={()=>onBeginReview(action)}>{tradeFlowLabels[action]}</button>)}</div>}
      {eligible.complete&&!completion&&<p className='micro'>After both sides complete the trade in Torn, staff selects Confirm full transfer to close the ticket and activate the loan.</p>}
      {!review&&<div className='actions'>{['refresh','reset'].filter(action=>eligible[action]).map(action=><button type='button' key={action} className='secondary' disabled={saving} onClick={()=>onBeginReview(action)}>{tradeFlowLabels[action]}</button>)}</div>}
-     {model.data.role==='owner'&&application&&Array.isArray(application.items)&&(!review||review.action==='funds-added')&&linkedTradeId&&model.context.tradeId===linkedTradeId&&canApproveShortfall(model.data.state,loan)&&<TradeCollateralException key={loan.id+':'+(loan.collateralException?.at||'')} loan={loan} application={application} saving={saving} onApprove={onApproveShortfall}/>}
-     {review&&(tradeReplacementLabels[review.action]?<TradeReplacementForm key={loan.id+':'+loan.collateralTrade?.intentId+':'+review.action} action={review.action} state={model.data.state} loan={loan} keyRole={String(loan.borrowerId)===String(model.data.user.id)?'Borrower':'Lender'} savedKeyAvailable={!!model.savedKeyAvailable} saving={saving} blockedReason={review.action==='replace-expired'&&!replacement.canReplace?replacement.reason:''} onSubmit={onSubmitReview} onCancel={onCancelReview}/>:<TradeFlowForm linkOnPlacement={!!review.linkOnPlacement} requiresTermsAcceptance={!!review.requiresTermsAcceptance} key={loan.id+':'+review.action} action={review.action} loan={loan} application={application} piAllowed={eligible.piAllowed} saving={saving} onSubmit={onSubmitReview} onCancel={onCancelReview}/>)}
+     {review&&(tradeReplacementLabels[review.action]?<TradeReplacementForm key={loan.id+':'+loan.collateralTrade?.intentId+':'+review.action} action={review.action} state={model.data.state} loan={loan} keyRole={String(loan.borrowerId)===String(model.data.user.id)?'Borrower':'Lender'} savedKeyAvailable={!!model.savedKeyAvailable} saving={saving} blockedReason={review.action==='replace-expired'&&!replacement.canReplace?replacement.reason:''} onSubmit={onSubmitReview} onCancel={onCancelReview}/>:<TradeFlowForm canApproveShortfall={model.data.role==='owner'} linkOnPlacement={!!review.linkOnPlacement} requiresTermsAcceptance={!!review.requiresTermsAcceptance} key={loan.id+':'+review.action} action={review.action} loan={loan} application={application} piAllowed={eligible.piAllowed} saving={saving} onSubmit={onSubmitReview} onCancel={onCancelReview}/>)}
     </>}
    </>}
    {model.reviewError&&<p ref={reviewFeedback} tabIndex={-1} role='alert' className='notice amber'>{model.reviewError}</p>}
@@ -228,7 +210,7 @@ export function installTradeLoanDetails({document,window,transport,css=''}){
  const root=createRoot(container);
  let controller;
  const readContext=()=>readTradeLoanContext(document,window.location.href);
- const render=model=>root.render(<TradeLoanDetails model={model} onOpen={open=>controller.setOpen(open)} onRefresh={()=>controller.refresh()} onLinkExisting={()=>controller.linkExistingTrade()} onApproveShortfall={input=>controller.approveCollateralShortfall(input)} onSelect={id=>controller.select(id)} onBeginReview={action=>controller.beginReview(action)} onCancelReview={()=>controller.cancelReview()} onSubmitReview={input=>controller.submitReview(input)} onSaveApiKey={key=>controller.saveApiKey(key)}/>);
+ const render=model=>root.render(<TradeLoanDetails model={model} onOpen={open=>controller.setOpen(open)} onRefresh={()=>controller.refresh()} onLinkExisting={()=>controller.linkExistingTrade()} onSelect={id=>controller.select(id)} onBeginReview={action=>controller.beginReview(action)} onCancelReview={()=>controller.cancelReview()} onSubmitReview={input=>controller.submitReview(input)} onSaveApiKey={key=>controller.saveApiKey(key)}/>);
  let reviewStorage;try{reviewStorage=window.sessionStorage;}catch{}
  controller=createTradeLoanDetailsController({transport,readContext,observeTrade:intent=>observedTrade(document,intent,window.location.href),onChange:render,navigateToTrade:url=>window.location.assign(url),onCreatedTradeReviewConsumed:detail=>clearCreatedTradeReview(reviewStorage,detail),onTradeUpdated:()=>window.dispatchEvent(new window.Event('tlb:loan-trade-updated'))});
  render(controller.getState());

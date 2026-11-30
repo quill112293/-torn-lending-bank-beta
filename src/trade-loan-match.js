@@ -1,4 +1,3 @@
-import {canApproveShortfall} from '../lib/collateral-shortfall.js';
 import {allLoanRecords} from '../lib/funding-lifecycle.js';
 import {currentTornAccount,isGenericTradeHeading,openedTradeId} from './trade-handoff.js';
 import {validTornKey} from './api-key.js';
@@ -264,25 +263,6 @@ export function createTradeLoanDetailsController({transport,readContext,observeT
    if(!disposed)publish({apiKeySaving:false,savedKeyAvailable:validTornKey(savedKey())});
   }
  }
- async function approveCollateralShortfall({loanId,collateralMinimum,reason}){
-  if(disposed||writeInFlight||model.loading||!model.open)return;
-  const {data}=model,loan=selectedLoan(data),context=readContext(),generation=epoch;
-  if(loan?.id!==loanId||data?.role!=='owner'||String(data.user.id)!==context.accountId||contextKey(model.context)!==contextKey(context)||!canApproveShortfall(data.state,loan))return;
-  if(nativeConflict(context,loan,true)||!nativeId(context.tradeId)||context.tradeId!==linkedNativeId(loan)){
-   publish({reviewError:'Open the linked Torn trade or approve reduced collateral from the bank application.'});return;
-  }
-  writeInFlight=true;publish({...resetReview(),saving:true});
-  try{
-   const result=await transport.request('bank',{action:'approveCollateralShortfall',payload:{id:loan.id,collateralMinimum,reason},revision:data.state.revision,requestId:crypto.randomUUID()});
-   if(!current(generation,context))return;
-   const saved=selectedLoan(result);
-   if(String(result.user?.id)!==context.accountId||saved?.reference!==loan.reference||saved.collateralException?.by!==context.accountId||saved.collateralRequired!==collateralMinimum)throw Error('Refresh to check the saved collateral decision.');
-   publish({data:result,success:'Reduced collateral approved. The borrower must confirm the revised collateral in this trade.'});
-   try{onTradeUpdated();}catch{}
-  }catch(error){
-   if(current(generation,context)){publish({reviewError:redactedMessage(error)});await load({keepFeedback:true,preserveSelected:true});}
-  }finally{writeInFlight=false;if(!disposed)publish({saving:false});}
- }
  async function linkExistingTrade(){
   if(disposed||writeInFlight||model.loading||!model.open||model.review)return;
   const {data}=model,context=readContext(),loan=selectedLoan(data),intent=loan?.collateralTrade,generation=epoch;
@@ -416,6 +396,12 @@ export function createTradeLoanDetailsController({transport,readContext,observeT
      if(piAmount&&!loanTradeActions(model.data,selectedLoan(model.data)).piAllowed)throw Error('PI payment collateral is not enabled for this borrower.');
      if(notes.length>1000)throw Error('Keep collateral review notes within 1,000 characters.');
      if((itemReference||piAmount)&&!notes)throw Error('Add notes explaining the collateral values you reviewed.');
+     if(input.approveShortfall===true){
+      if(model.data.role!=='owner')throw Error('Only the receiving bank owner can approve a trade collateral shortfall.');
+      const shortfallReason=String(input.shortfallReason??'').trim();
+      if(!shortfallReason||shortfallReason.length>1000)throw Error('Record a reason for accepting this trade collateral shortfall (up to 1,000 characters).');
+      Object.assign(payload,{approveShortfall:true,shortfallReason});
+     }
      Object.assign(payload,{cashCollateral,itemReference,piAmount,fundsAmount,notes});
     }
     if(bound.action==='reset'){
@@ -497,7 +483,6 @@ export function createTradeLoanDetailsController({transport,readContext,observeT
   cancelReview(){if(!disposed&&!writeInFlight){cancelCreated();publish({...resetReview()});}},
   submitReview,
   linkExistingTrade,
-  approveCollateralShortfall,
   saveApiKey,
   contextChanged(){
    if(disposed)return;
