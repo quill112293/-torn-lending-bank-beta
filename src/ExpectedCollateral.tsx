@@ -17,6 +17,16 @@ export default function ExpectedCollateral({state,loan,userId,isStaff=false,comp
   <Heading>Expected collateral</Heading>
   <p className='micro'>Loan reference: <strong>{loan.reference}</strong></p>
   <p className='muted'>{historical?'Saved collateral breakdown from the approved application.':'Compare the cash and item quantities below with the borrower’s trade in Torn.'}</p>
+  {loan.collateralException&&<div className='notice' aria-label='Approved collateral shortfall'>
+   <strong>Approved collateral shortfall</strong>
+   <dl className='breakdown'>
+    <div><dt>Original requirement</dt><dd>{money(loan.collateralException.original)}</dd></div>
+    <div><dt>Approved minimum</dt><dd>{money(loan.collateralException.minimum)}</dd></div>
+    <div><dt>Shortfall approved</dt><dd>{money(loan.collateralException.waived)}</dd></div>
+   </dl>
+   <p>Approved by {state?.staff?.find(person=>person.id===loan.collateralException.by)?.name||'bank owner'} [{loan.collateralException.by}] · {new Date(loan.collateralException.at).toLocaleString()}</p>
+   <p>{loan.collateralException.reason}</p>
+  </div>}
   {plan?<>
    {empty?<p>No cash, items or PI payment value were listed on the approved application.</p>:<>
     <dl className='breakdown'><div><dt>Cash in the collateral proposal</dt><dd><strong>{money(plan.cashCollateral)}</strong></dd></div></dl>
