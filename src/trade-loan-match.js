@@ -1,5 +1,5 @@
 import {allLoanRecords} from '../lib/funding-lifecycle.js';
-import {currentTornAccount,isGenericTradeHeading} from './trade-handoff.js';
+import {currentTornAccount,isGenericTradeHeading,openedTradeId} from './trade-handoff.js';
 import {validTornKey} from './api-key.js';
 import {hasPIStatus} from '../lib/pi-collateral.js';
 import {tradeRecipients,tradeStartUrl} from '../lib/collateral-trade.js';
@@ -132,7 +132,8 @@ export function loanTradeActions(data,loan){
   'collateral-placed':!!(placementReady&&approved&&borrower&&(!stage||!hasAcceptedLoanTerms(loan)||manualRestartCheck(data,loan))),
   'funds-added':!!(terms&&receiver&&manual&&stage==='collateral_placed'&&String(flow.collateralPlaced?.by)===String(loan.borrowerId)&&canConfirmFunds),
   complete:!!(terms&&receiver&&manual&&stage==='funds_added'&&flow.fundsAdded?.by===userId&&flow.reservedBy===userId),
-  refresh:!!(approved&&participant&&intent&&intent.status!=='completed'),
+  refresh:!!(pending&&participant&&nativeId(linkedNativeId(loan))),
+  awaitingLink:!!(approved&&participant&&intent&&['prepared','claimed'].includes(intent.status)&&!linkedNativeId(loan)&&!flow&&!intent.cancellationRequired&&!intent.reportedAfterFunding&&!intent.fundsReturnReconciled),
   reset:!!(pending&&receiver&&manual&&stage!=='completed'&&(flow.reservedBy||flow.collateralPlaced||flow.fundsAdded)),
   'replace-expired':!!(borrower&&replacement.canReplace),
   'reconcile-expired':!!(receiver&&replacement.canReconcile),
@@ -192,7 +193,7 @@ function responseReplacement(result,bound,payload){
 
 // Viewing only reads the bank. Every explicit trade step rechecks its bound loan
 // before one recorded confirmation. Unknown outcomes are reconciled by reads, never replay.
-export function createTradeLoanDetailsController({transport,readContext,navigateToTrade=null,onChange=()=>{},onCreatedTradeReviewConsumed=()=>{},onTradeUpdated=()=>{}}){
+export function createTradeLoanDetailsController({transport,readContext,observeTrade=null,navigateToTrade=null,onChange=()=>{},onCreatedTradeReviewConsumed=()=>{},onTradeUpdated=()=>{}}){
  let model={open:false,loading:false,error:'',data:null,selectedLoanId:'',manual:false,context:readContext(),review:null,saving:false,reviewError:'',success:'',savedKeyAvailable:false,apiKeySaving:false,apiKeyError:'',apiKeyMessage:'',tradeCheck:null,preparedTradeUrl:''};
  let epoch=0,disposed=false,writeInFlight=false,boundReview=null;
  let pendingCreated=null,openingCreated=null;
@@ -260,6 +261,39 @@ export function createTradeLoanDetailsController({transport,readContext,navigate
   }finally{
    key='';previousKey='';writeInFlight=false;
    if(!disposed)publish({apiKeySaving:false,savedKeyAvailable:validTornKey(savedKey())});
+  }
+ }
+ async function linkExistingTrade(){
+  if(disposed||writeInFlight||model.loading||!model.open||model.review)return;
+  const {data}=model,context=readContext(),loan=selectedLoan(data),intent=loan?.collateralTrade,generation=epoch;
+  if(!loanTradeActions(data,loan).awaitingLink||loan.borrowerId!==context.accountId||String(data.user.id)!==context.accountId||contextKey(context)!==contextKey(model.context))return;
+  const key=savedKey(),stillCurrent=()=>model.open&&model.selectedLoanId===loan.id&&current(generation,context);
+  let attempted=false;
+  try{
+   if(!validTornKey(key))throw Error('Save your Torn API key below to check the reference and lender.');
+   const observed=observeTrade?.(intent);
+   if(context.ambiguous||!nativeId(context.tradeId)||openedTradeId(context.route)!==context.tradeId||observed?.uiTradeId!==context.tradeId||
+      observed.reference!==loan.reference||observed.recipientId!==intent.recipientId||
+      (context.reference&&context.reference!==loan.reference&&!(context.referenceEvidence==='unclassified'&&isGenericTradeHeading(context.reference))))
+    throw Error('Open the existing trade with the receiving lender and check that its description or original log entry shows '+loan.reference+'.');
+   writeInFlight=true;publish({...resetReview(),saving:true});
+   attempted=true;
+   const result=await transport.request('bank',{action:'linkExistingTrade',requestId:crypto.randomUUID(),revision:data.state.revision,
+    payload:{loanId:loan.id,intentId:intent.intentId,reference:loan.reference,uiTradeId:observed.uiTradeId,key}});
+   if(!stillCurrent())return;
+   const saved=tradeDetailLoans(result).find(record=>record.id===loan.id),linked=saved?.collateralTrade;
+   if(String(result.user?.id)!==context.accountId||saved?.applicationId!==loan.applicationId||saved?.borrowerId!==loan.borrowerId||saved?.reference!==loan.reference||
+      linked?.status!=='created'||linked.uiTradeId!==observed.uiTradeId||linked.recipientId!==intent.recipientId||!nativeId(String(linked.verifiedApiTradeId)))
+    throw Error('The bank did not return the expected trade link.');
+   publish({data:result,success:'Existing Torn trade linked. After placing the agreed collateral, select Confirm collateral placed.'});
+   try{onTradeUpdated();}catch{}
+  }catch(error){
+   if(stillCurrent()){
+    publish({reviewError:redactedMessage(error,[key]),success:''});
+    if(attempted)await load({keepFeedback:true,preserveSelected:true});
+   }
+  }finally{
+   if(attempted){writeInFlight=false;if(!disposed)publish({saving:false});}
   }
  }
  function beginReview(action){
@@ -435,13 +469,14 @@ export function createTradeLoanDetailsController({transport,readContext,navigate
    epoch++;publish({open,loading:false,error:'',data:null,selectedLoanId:'',manual:false,apiKeyError:'',apiKeyMessage:'',...resetReview()});
    if(open)return load();
   },
-  refresh(){if(!disposed&&!writeInFlight&&model.open){cancelCreated();return load();}},
+  refresh(){if(!disposed&&!writeInFlight&&model.open){cancelCreated();return load({preserveSelected:true});}},
   refreshIfIdle(){if(!disposed&&!writeInFlight&&model.open&&!model.review&&!model.loading)return load({preserveSelected:true});},
   select(id){if(!disposed&&!writeInFlight&&model.data&&(!id||tradeDetailLoans(model.data).some(loan=>loan.id===id))){cancelCreated();publish({selectedLoanId:id,manual:!!id,...resetReview(),preparedTradeUrl:preparedUrl(model.data,tradeDetailLoans(model.data).find(loan=>loan.id===id))});}},
   openCreatedTrade,
   beginReview,
   cancelReview(){if(!disposed&&!writeInFlight){cancelCreated();publish({...resetReview()});}},
   submitReview,
+  linkExistingTrade,
   saveApiKey,
   contextChanged(){
    if(disposed)return;

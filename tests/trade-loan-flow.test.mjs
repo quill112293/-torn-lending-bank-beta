@@ -50,6 +50,27 @@ function createdTrade(f){
  return {loanId:loan.id,intentId:'TRADE-1',nativeTradeId:NATIVE,borrowerId:loan.borrowerId};
 }
 
+test('linking an open trade requires matching native evidence and reopens the ordinary trade review',async()=>{
+ for(const outcome of ['unobserved','other-trade','linked']){
+  const d=data(),loan=record(d.state),intent=loan.collateralTrade,requests=[];
+  delete intent.uiTradeId;intent.status='prepared';
+  const context={page:true,route:'https://www.torn.com/trade.php#step=view&ID='+NATIVE,accountId:BORROWER,tradeId:NATIVE,reference:REFERENCE};
+  const c=createTradeLoanDetailsController({readContext:()=>context,observeTrade:()=>outcome==='unobserved'?null:{
+   reference:REFERENCE,recipientId:OWNER,uiTradeId:outcome==='other-trade'?'99999':NATIVE},
+   transport:{ready:Promise.resolve(),canRestore:()=>true,getSavedKey:()=>KEY,async request(path,body){
+    assert.equal(path,'bank');
+    if(body){requests.push(body.action);assert.equal(body.payload.uiTradeId,NATIVE);assert.equal(body.revision,0);Object.assign(intent,{status:'created',uiTradeId:NATIVE,verifiedApiTradeId:'88444'});}
+    return clone(d);
+   }}});
+  await c.setOpen(true);assert.equal(c.beginReview('refresh'),false);await c.linkExistingTrade();
+  if(outcome==='linked'){
+   assert.deepEqual(requests,['linkExistingTrade']);assert.match(c.getState().success,/Existing Torn trade linked/);
+   assert.equal(c.beginReview('refresh'),true);assert.equal(loan.tradeFlow,undefined);
+  }else{assert.deepEqual(requests,[]);assert.match(c.getState().reviewError,/Open the existing trade/);}
+  c.dispose();
+ }
+});
+
 test('the borrower can explicitly recover an unlinked open trade from collateral placement',async()=>{
  const f=scenario(),loan=record(f.data.state);
  loan.collateralTrade={status:'claimed',intentId:'TRADE-1',recipientId:OWNER};
