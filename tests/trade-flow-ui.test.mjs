@@ -59,6 +59,15 @@ test('both roles keep the linked loan and exact collateral checklist through thr
  }
 });
 
+test('an unlinked application offers a bank lookup to both participants and linking to its borrower',()=>{
+ for(const status of ['prepared','claimed'])for(const [userId,role] of [[OWNER,'owner'],[BORROWER,'borrower'],[OTHER,'staff']]){
+  const html=render(model({userId,role,savedKeyAvailable:true,loan:{collateralTrade:{status,intentId:'TRADE-1',recipientId:OWNER}}}));
+  assert.equal(!!button(html,'Check trade link'),userId!==OTHER);
+  assert.equal(!!button(html,'Link this Torn trade'),userId===BORROWER);
+  assert.equal(!!button(html,'Refresh trade review'),false);
+ }
+});
+
 test('only the borrower confirms collateral and only receiving staff confirms funds and completion',()=>{
  const expected=[
   [undefined,'borrower',BORROWER,[names[0]]],

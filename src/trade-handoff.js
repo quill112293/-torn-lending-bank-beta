@@ -89,7 +89,7 @@ function renderedText(current){
  return [...current.childNodes].map(renderedText).join('');
 }
 
-function openedTradeId(href){
+export function openedTradeId(href){
  if(!tornTradePage(href))return null;
  const url=new URL(href),params=url.hash?new URLSearchParams(url.hash.slice(1)):url.searchParams;
  if(url.hash&&(url.searchParams.has('step')||url.searchParams.has('ID')))return null;

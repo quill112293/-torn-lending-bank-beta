@@ -6,7 +6,7 @@ import TradeReplacementForm,{tradeReplacementLabels} from './TradeReplacementFor
 import {tradeViewUrl} from '../lib/collateral-trade.js';
 import {tradeReplacementEligibility} from '../lib/trade-replacement.js';
 import {hasAcceptedLoanTerms} from '../lib/loan-terms.js';
-import {readCreatedTradeReview,clearCreatedTradeReview} from './trade-handoff.js';
+import {readCreatedTradeReview,clearCreatedTradeReview,observedTrade,openedTradeId} from './trade-handoff.js';
 import {createTradeLoanDetailsController,readTradeLoanContext,tradeDetailLoans,tradeLoanSelectionNotice,loanTradeActions} from './trade-loan-match.js';
 import {customKeyLink} from './key-link.js';
 
@@ -87,7 +87,7 @@ function TradeProgress({data,loan,tradeCheck,requiresTermsAcceptance=false}){
  </section>;
 }
 
-export function TradeLoanDetails({model,onOpen=()=>{},onRefresh=()=>{},onSelect=()=>{},onBeginReview=()=>{},onCancelReview=()=>{},onSubmitReview=()=>{},onSaveApiKey=async()=>false}){
+export function TradeLoanDetails({model,onOpen=()=>{},onRefresh=()=>{},onLinkExisting=()=>{},onSelect=()=>{},onBeginReview=()=>{},onCancelReview=()=>{},onSubmitReview=()=>{},onSaveApiKey=async()=>false}){
  const reviewFeedback=useRef(null);
  useEffect(()=>{if(!model.reviewError)return;const node=reviewFeedback.current;node?.focus({preventScroll:true});node?.scrollIntoView?.({block:'nearest',inline:'nearest'});},[model.reviewError]);
  const loans=tradeDetailLoans(model.data),loan=loans.find(record=>record.id===model.selectedLoanId);
@@ -162,6 +162,16 @@ export function TradeLoanDetails({model,onOpen=()=>{},onRefresh=()=>{},onSelect=
       <div><dt>Evidence source</dt><dd>{completion.source||'Unavailable'}</dd></div>
       {manualCompletion?<div><dt>Linked Torn trade</dt><dd>{completion.nativeTradeId||linkedTradeId||'Unavailable'}</dd></div>:<div><dt>Torn API trade ID</dt><dd>{completion.apiTradeId||'Unavailable'}</dd></div>}
      </dl></section>}
+     {eligible.awaitingLink&&!review&&<section className='notice' aria-label='Application trade link'>
+      <strong>Waiting for the Torn trade number</strong>
+      {String(model.data.user.id)===String(loan.borrowerId)?<>
+       <p>If you already opened the trade with lender [{loan.collateralTrade.recipientId}], check that its description or first log entry shows <strong>{loan.reference}</strong>.</p>
+       {openedTradeId(model.context.route)&&<button type='button' className='primary' disabled={saving} onClick={onLinkExisting}>Link this Torn trade</button>}
+       {!model.savedKeyAvailable&&<p>Save your Torn API key below to verify the trade link.</p>}
+       {loan.collateralTrade.status==='claimed'?<p>After adding the agreed collateral, you can also link this trade through <strong>Confirm collateral placed</strong>.</p>:<p>If you have not opened the trade yet, use <strong>Create a trade</strong> on this application in the bank.</p>}
+      </>:<p>The borrower can link the existing Torn trade from their Loan details menu. Check again here once they have linked it.</p>}
+      <button type='button' className='secondary' disabled={saving} onClick={onRefresh}>Check trade link</button>
+     </section>}
      {!review&&<div className='actions'>{primaryActions.filter(action=>eligible[action]).map(action=><button type='button' key={action} className='primary' disabled={saving} onClick={()=>onBeginReview(action)}>{tradeFlowLabels[action]}</button>)}</div>}
      {eligible.complete&&!completion&&<p className='micro'>After both sides complete the trade in Torn, staff selects Confirm full transfer to close the ticket and activate the loan.</p>}
      {!review&&<div className='actions'>{['refresh','reset'].filter(action=>eligible[action]).map(action=><button type='button' key={action} className='secondary' disabled={saving} onClick={()=>onBeginReview(action)}>{tradeFlowLabels[action]}</button>)}</div>}
@@ -195,9 +205,9 @@ export function installTradeLoanDetails({document,window,transport,css=''}){
  const root=createRoot(container);
  let controller;
  const readContext=()=>readTradeLoanContext(document,window.location.href);
- const render=model=>root.render(<TradeLoanDetails model={model} onOpen={open=>controller.setOpen(open)} onRefresh={()=>controller.refresh()} onSelect={id=>controller.select(id)} onBeginReview={action=>controller.beginReview(action)} onCancelReview={()=>controller.cancelReview()} onSubmitReview={input=>controller.submitReview(input)} onSaveApiKey={key=>controller.saveApiKey(key)}/>);
+ const render=model=>root.render(<TradeLoanDetails model={model} onOpen={open=>controller.setOpen(open)} onRefresh={()=>controller.refresh()} onLinkExisting={()=>controller.linkExistingTrade()} onSelect={id=>controller.select(id)} onBeginReview={action=>controller.beginReview(action)} onCancelReview={()=>controller.cancelReview()} onSubmitReview={input=>controller.submitReview(input)} onSaveApiKey={key=>controller.saveApiKey(key)}/>);
  let reviewStorage;try{reviewStorage=window.sessionStorage;}catch{}
- controller=createTradeLoanDetailsController({transport,readContext,onChange:render,navigateToTrade:url=>window.location.assign(url),onCreatedTradeReviewConsumed:detail=>clearCreatedTradeReview(reviewStorage,detail),onTradeUpdated:()=>window.dispatchEvent(new window.Event('tlb:loan-trade-updated'))});
+ controller=createTradeLoanDetailsController({transport,readContext,observeTrade:intent=>observedTrade(document,intent,window.location.href),onChange:render,navigateToTrade:url=>window.location.assign(url),onCreatedTradeReviewConsumed:detail=>clearCreatedTradeReview(reviewStorage,detail),onTradeUpdated:()=>window.dispatchEvent(new window.Event('tlb:loan-trade-updated'))});
  render(controller.getState());
  let timer=null;
  const update=()=>{timer=null;const context=readTradeLoanContext(document,window.location.href);if(host.hidden===context.page)host.hidden=!context.page;controller.contextChanged();};

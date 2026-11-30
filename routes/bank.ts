@@ -1,10 +1,37 @@
-import {findLoanRecord} from '../lib/funding-lifecycle.js';
+import {findLoanRecord,allLoanRecords} from '../lib/funding-lifecycle.js';
+import {tradeLoanEligible} from '../lib/collateral-trade.js';
 import {createServer} from '../server/context.js';
 import {applyAction,role} from '../lib/operations.js';
 import {marketQuote} from './market.ts';
 import {verifyClaimedTradeDescription} from '../lib/loan-trade.js';
 import TB from '../lib/engine.js';
 import {automaticFactionVerification,automaticFactionFor,recordAutomaticFactionVerification} from '../lib/faction-verification.js';
+// Prepare/claim, API verification and recording share one revision-checked save.
+// A failed match leaves the original trade attempt available for its borrower.
+function linkExistingTrade(state,actor,input,ongoing){
+ const loan=findLoanRecord(state,input.loanId),intent=loan?.collateralTrade;
+ TB.need(tradeLoanEligible(state,loan,actor)&&intent&&intent.intentId===input.intentId&&intent.reference===input.reference&&intent.reference===loan.reference&&
+  ['prepared','claimed'].includes(intent.status)&&!intent.uiTradeId&&!loan.tradeFlow&&!intent.cancellationRequired&&!intent.reportedAfterFunding&&!intent.fundsReturnReconciled,'Open the current unlinked trade setup for your approved application.');
+ TB.need(state.staff.some(p=>p.id===intent.recipientId&&!p.disabled&&['owner','vault','staff'].includes(p.role)),'The receiving lender is unavailable for this trade.');
+ const loanId=loan.id,recipientId=intent.recipientId;
+ let next=state,intentId=intent.intentId;
+ if(intent.status==='prepared'){
+  next=applyAction(next,actor,'prepareCollateralTrade',{loanId,recipientId});
+  intentId=findLoanRecord(next,loanId).collateralTrade.intentId;
+  next=applyAction(next,actor,'claimCollateralTrade',{loanId,intentId});
+ }
+ const observation={loanId,intentId,reference:loan.reference,uiTradeId:input.uiTradeId};
+ const apiId=verifyClaimedTradeDescription(next,actor,observation,ongoing);
+ // Torn uses separate IDs for the browser and API. A reused description across
+ // open trades cannot uniquely identify the page the borrower observed.
+ TB.need(ongoing.filter(trade=>trade?.completed_at===null&&trade.description===loan.reference).length===1,'Multiple ongoing trades use this loan reference. Check the open trades before linking.');
+ for(const records of [next,...(next.recordArchives||[]).map(entry=>entry.records||{})]){
+  TB.need(!allLoanRecords(records).some(other=>other.id!==loanId&&[other.collateralTrade?.verifiedApiTradeId,other.tradeFlow?.apiTradeId].some(id=>String(id)===apiId)),'This Torn trade is linked to another application.');
+ }
+ next=applyAction(next,actor,'recordCollateralTrade',observation);
+ findLoanRecord(next,loanId).collateralTrade.verifiedApiTradeId=apiId;
+ return next;
+}
 export function route(env){
 const {body,identity,loadState,saveState,response,view,reviewDueToday,rateLimit,ownKey,torn,database}=createServer(env);
 async function cachedFaction(state,targetId,profile=null,application=null){
@@ -24,12 +51,15 @@ async function withOwnFaction(state,u){
 
 async function GET(req:Request){try{const u=await identity(req);const s=await reviewDueToday();return response(view(s,await withOwnFaction(s,u)));}catch(e:any){return response({error:e.message},e.status||400);}}
 async function POST(req:Request){try{const u=await identity(req),a=await body(req);await rateLimit(u.platformId+':actions',60);const s=await loadState();if(typeof a.requestId!=='string'||a.requestId.length>80)throw Error('Request identifier missing.');if(s.processedRequests?.includes(u.torn_id+':'+a.requestId))return response(view(s,await withOwnFaction(s,u)));if(a.revision!==s.revision)return response({error:'The bank changed. Refresh before saving your decision.'},409);if(a.action==='apply'&&role(s,u.torn_id)==='borrower'){a.payload.borrowerId=u.torn_id;a.payload.name=u.name;}
- let verifiedTradeId;
- if(a.action==='recordCollateralTrade'&&a.payload?.verifyDescription===true){
+ let verifiedTradeId,ongoingTrades;
+ const linkExisting=a.action==='linkExistingTrade';
+ if(linkExisting||a.action==='recordCollateralTrade'&&a.payload?.verifyDescription===true){
+  if(linkExisting)TB.need(findLoanRecord(s,a.payload?.loanId)?.borrowerId===u.torn_id,'Only the borrower can link this trade.');
   const {key}=a.payload;
   await ownKey(key,u.torn_id);
   const {trades}=await torn(key,'user/trades?cat=ongoing&timestamp='+Date.now());
-  verifiedTradeId=verifyClaimedTradeDescription(s,u.torn_id,a.payload,trades);
+  if(linkExisting)ongoingTrades=trades;
+  else verifiedTradeId=verifyClaimedTradeDescription(s,u.torn_id,a.payload,trades);
  }
  let verified=null;
  if(a.action==='apply'&&role(s,u.torn_id)==='borrower'){
@@ -72,7 +102,7 @@ async function POST(req:Request){try{const u=await identity(req),a=await body(re
   const check=verified.factionVerification.automatic;
   if(current.borrowers?.[check.borrowerId]?.memberProgramMode==='auto')recordAutomaticFactionVerification(current,check);
  }
- const next=applyAction(current,currentUser.torn_id,a.action,a.payload,TB.today(),verified);
+ const next=linkExisting?linkExistingTrade(current,currentUser.torn_id,a.payload,ongoingTrades):applyAction(current,currentUser.torn_id,a.action,a.payload,TB.today(),verified);
  const savedApplication=a.action==='apply'?next.applications.at(-1):a.action==='editApplication'?next.applications.find(application=>application.id===a.payload?.id):null;
  if(savedApplication?.factionVerification?.version===1&&savedApplication.factionVerification.automatic)recordAutomaticFactionVerification(next,savedApplication.factionVerification.automatic);
  if(verifiedTradeId)findLoanRecord(next,a.payload.loanId).collateralTrade.verifiedApiTradeId=verifiedTradeId;

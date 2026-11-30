@@ -1167,7 +1167,7 @@ test('legacy archived collateral reaches staff and only its borrower, then persi
  assert.deepEqual(saved.fundingRequests.map(({expectedCollateral,...record})=>record),[...before.fundingRequests,...before.loans].map(({expectedCollateral,...record})=>record));
 });
 
-async function loanTradeScenario(automatic=true,{claimedOnly=false}={}){
+async function loanTradeScenario(automatic=true,{claimedOnly=false,preparedOnly=false}={}){
  const tornFetch=globalThis.fetch;
  globalThis.fetch=async(url,options)=>new URL(url).hostname==='weav3r.dev'?Response.json({item_id:206,item_name:'Xanax',total_count:1,listings:[{price:838912}]}):tornFetch(url,options);
  let f;
@@ -1180,8 +1180,8 @@ async function loanTradeScenario(automatic=true,{claimedOnly=false}={}){
  const loan=fundingRecord(f.read());
  assert.equal((await f.save(f.borrower,'prepareCollateralTrade',{loanId:loan.id,recipientId:OWNER})).status,200);
  const intent=fundingRecord(f.read()).collateralTrade;
- assert.equal((await f.save(f.borrower,'claimCollateralTrade',{loanId:loan.id,intentId:intent.intentId})).status,200);
- if(!claimedOnly)assert.equal((await f.save(f.borrower,'recordCollateralTrade',{loanId:loan.id,intentId:intent.intentId,uiTradeId:'11687899',reference:loan.reference})).status,200);
+ if(!preparedOnly)assert.equal((await f.save(f.borrower,'claimCollateralTrade',{loanId:loan.id,intentId:intent.intentId})).status,200);
+ if(!claimedOnly&&!preparedOnly)assert.equal((await f.save(f.borrower,'recordCollateralTrade',{loanId:loan.id,intentId:intent.intentId,uiTradeId:'11687899',reference:loan.reference})).status,200);
  f.trade={id:88444,description:loan.reference,user:{id:Number(BORROWER),name:'Tester'},trader:{id:Number(OWNER),name:'Aaron112293'},completed_at:null,modified_at:Math.floor(Date.now()/1000),expires_at:Math.floor(Date.now()/1000)+600,items:[{user_id:Number(BORROWER),type:'Money',details:{amount:100e6}},{user_id:Number(BORROWER),type:'Item',details:{id:206,name:'Xanax',amount:14}}]};
  f.step=(token,action,extra={})=>call(f.env,'loan-trade',{token,body:{action,loanId:f.loanId,key:(token===f.borrower?'borrower':'owner').padEnd(16,'0'),tradeId:String(f.trade.id),nativeTradeId:'11687899',checked:true,...(extra.acceptTerms===true?{termsRevision:f.read().revision}:{}),...extra}});
  f.addFunds=()=>{f.trade.items=f.trade.items.filter(entry=>String(entry.user_id)!==OWNER);f.trade.items.push({user_id:Number(OWNER),type:'Money',details:{amount:loan.principal}});};
@@ -1208,6 +1208,41 @@ async function withLoanTradeAPI(f,run){
  };
  try{return await run();}finally{globalThis.fetch=tornFetch;}
 }
+
+test('link an existing open trade after manual approval without confirming collateral or issuing funds',async()=>{
+ for(const setup of ['prepared','expired-setup','claimed']){
+  const f=await loanTradeScenario(false,{claimedOnly:true,preparedOnly:setup!=='claimed'});
+  if(setup==='expired-setup'){
+   const past=f.read();fundingRecord(past).collateralTrade.expiresAt=Date.now()-1000;
+   f.env.DB.sqlite.prepare('UPDATE bank_state SET data=? WHERE id=?').run(JSON.stringify(past),'main');
+  }
+  const before=f.read(),loan=fundingRecord(before);
+  const input={loanId:loan.id,intentId:loan.collateralTrade.intentId,reference:loan.reference,uiTradeId:'11687899',key:'borrower00000000'};
+  await withLoanTradeAPI(f,async()=>{
+   assert.equal((await f.save(f.owner,'linkExistingTrade',input)).status,400);
+   for(const candidates of [[{...f.trade,description:'other'}],[{...f.trade,trader:{id:Number(OTHER)}}],[f.trade,f.trade],[f.trade,{...f.trade,id:f.trade.id+1,trader:{id:Number(OTHER)}}]]){
+    f.listOverride=candidates;
+    assert.equal((await f.save(f.borrower,'linkExistingTrade',input)).status,400);
+    assert.deepEqual(f.read(),before);
+   }
+   delete f.listOverride;
+   const requestId=crypto.randomUUID(),result=await f.save(f.borrower,'linkExistingTrade',input,before.revision,requestId);
+   assert.equal(result.status,200,result.data.error);
+   const saved=f.read(),linked=fundingRecord(saved);
+   assert.equal(linked.collateralTrade.status,'created');
+   assert.equal(linked.collateralTrade.uiTradeId,input.uiTradeId);
+   assert.equal(linked.collateralTrade.verifiedApiTradeId,String(f.trade.id));
+   assert.equal(linked.tradeFlow,undefined);assert.equal(linked.borrowerConfirmed,loan.borrowerConfirmed);
+   assert.deepEqual(saved.loans,[]);assert.deepEqual(saved.ledger,before.ledger);
+   assert.equal(JSON.stringify(saved).includes(input.key),false);
+   assert.equal((await f.save(f.borrower,'linkExistingTrade',input,before.revision,requestId)).status,200);
+   assert.deepEqual(f.read(),saved);
+   const placed=await manualTradeStep(f,f.borrower,'collateral-placed',{acceptTerms:true});
+   assert.equal(placed.status,200,placed.data.error);
+   assert.equal(fundingRecord(f.read()).tradeFlow.stage,'collateral_placed');
+  });
+ }
+});
 
 test('creation verification rejects a wrong receiving lender and pins the exact Torn API trade',async()=>{
  const f=await loanTradeScenario(true,{claimedOnly:true}),loan=fundingRecord(f.read());
