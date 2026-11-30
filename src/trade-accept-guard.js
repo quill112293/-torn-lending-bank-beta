@@ -1,3 +1,4 @@
+import {hasVerifiedTradeCollateral} from '../lib/collateral-shortfall.js';
 import {allLoanRecords} from '../lib/funding-lifecycle.js';
 import {expectedCollateralForLoan} from '../lib/expected-collateral.js';
 import {hasAcceptedLoanTerms,manualLoanTradeTermsPayload} from '../lib/loan-terms.js';
@@ -70,7 +71,7 @@ export async function loanAcceptPolicy(data,route,context={}){
  const placement=flow.collateralPlaced,funds=flow.fundsAdded,fingerprint=flow.termsFingerprint;
  if(!placement||placement.by!==loan.borrowerId||placement.source!=='Manual borrower confirmation'||!stamp(placement.at))return blocked('Waiting for the borrower to confirm collateral.');
  if(flow.stage!=='funds_added'||!funds||String(funds.by)!==staffId||String(flow.reservedBy)!==staffId)return blocked('Waiting for the receiving lender to add and confirm the loan funds.');
- if(funds.source!=='Manual staff confirmation'||funds.amount!==loan.principal||!money(funds.credited)||funds.credited<loan.collateralRequired||!stamp(funds.at)||Date.parse(funds.at)<Date.parse(placement.at))return blocked('The saved funds or collateral confirmation does not match the approved request.');
+ if(funds.source!=='Manual staff confirmation'||funds.amount!==loan.principal||!money(funds.credited)||!hasVerifiedTradeCollateral(loan,loan.collateralRequired,funds.credited)||!stamp(funds.at)||Date.parse(funds.at)<Date.parse(placement.at))return blocked('The saved funds or collateral confirmation does not match the approved request.');
  if(funds.piAmount&&state.borrowers?.[loan.borrowerId]?.piRto!==true)return blocked('The saved PI collateral status needs staff review before accepting.');
  if(typeof fingerprint!=='string'||!fingerprint||placement.termsFingerprint!==fingerprint||funds.termsFingerprint!==fingerprint||funds.collateralPlacedAt!==placement.at)return blocked('The loan terms or collateral confirmation changed. Complete the current confirmations before accepting.');
  const proposal=expectedCollateralForLoan(state,loan);

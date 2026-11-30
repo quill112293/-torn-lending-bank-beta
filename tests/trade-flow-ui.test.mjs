@@ -272,6 +272,19 @@ test('manual form interaction records consent and declared values without needin
   document.querySelector('[name="notes"]').value='Reviewed approved item prices and PI payments.';
   await submit();assert.deepEqual(captured.pop(),{manual:true,checked:true,cashCollateral:'40000000',itemReference:'11200000',piAmount:'2000000',notes:'Reviewed approved item prices and PI payments.',fundsAmount:'100000000'});
   await act(async()=>root.unmount());root=null;
+  root=await mount({action:'funds-added',loan:{...loan,collateralRequired:10e6,expectedCollateral:{cashCollateral:10e6,items:[]}},canApproveShortfall:true});
+  const cash=document.querySelector('[name="cashCollateral"]');
+  const enterCash=async value=>{cash.value=value;await act(async()=>cash.dispatchEvent(new dom.window.Event('input',{bubbles:true})));};
+  await enterCash('9m');
+  assert.match(document.querySelector('[aria-label="Trade collateral shortfall"]').textContent,/Collateral is \$1,000,000 short/);
+  document.querySelector('[name="checked"]').checked=true;await submit();assert.equal(captured.length,0);
+  document.querySelector('[name="approveShortfall"]').checked=true;await submit();assert.equal(captured.length,0);
+  document.querySelector('[name="shortfallReason"]').value='Verified the actual Torn cash offer.';
+  await enterCash('8m');assert.equal(document.querySelector('[name="approveShortfall"]').checked,false);
+  await enterCash('9m');document.querySelector('[name="approveShortfall"]').checked=true;
+  document.querySelector('[name="shortfallReason"]').value='Verified the actual Torn cash offer.';
+  await submit();const approval=captured.pop();assert.equal(approval.cashCollateral,'9m');assert.equal(approval.approveShortfall,true);assert.equal(approval.shortfallReason,'Verified the actual Torn cash offer.');
+  await act(async()=>root.unmount());root=null;
   root=await mount({action:'complete',loan});
   document.querySelector('[name="checked"]').checked=true;await submit();assert.deepEqual(captured.pop(),{manual:true,checked:true});
   await act(async()=>root.unmount());root=null;
@@ -286,13 +299,13 @@ test('manual form interaction records consent and declared values without needin
  }
 });
 
-test('owner can see the shortfall action while reviewing funds and both participants see the approved minimum',()=>{
+test('historical beta.98 approvals retain their recorded decision without offering a loan amendment',()=>{
  const exception={original:10e6,minimum:9e6,waived:1e6,reason:'Accepted market credit.',by:OWNER,at:'2026-11-16T12:30:00.000Z'};
  for(const [role,userId] of [['owner',OWNER],['borrower',BORROWER]]){
   const m=model({role,userId,stage:'collateral_placed',loan:{collateralRequired:9e6,collateralException:exception},reviewAction:role==='owner'?'funds-added':null});
   m.data.state.applications[0].status='approved';
   const html=render(m);
-  assert.equal(html.includes('<summary>Approve reduced collateral</summary>'),role==='owner');
+  assert.equal(html.includes('<summary>Approve reduced collateral</summary>'),false);
   for(const label of ['Approved minimum','$9,000,000','Shortfall approved','$1,000,000','Original requirement','$10,000,000','Accepted market credit.'])assert.ok(html.includes(label),label);
   if(role==='owner')assert.match(html,/Enter the actual borrower cash shown in Torn/);
  }

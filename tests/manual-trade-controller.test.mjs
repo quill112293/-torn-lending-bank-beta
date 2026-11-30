@@ -91,28 +91,28 @@ test('real stale manual terms are explicitly accepted again without losing the e
  assert.equal(state.loans.length,0);assert.equal(TB.reserved(state,owner),100e6);controller.dispose();
 });
 
-test('the linked trade owner can approve a lower minimum from Loan details with the reviewed bank revision',async()=>{
+test('the funds verification form sends one trade write for the actual collateral and the override',async()=>{
  let state=approved(false);
  const loan=fundingRecord(state);
+ state=(await applyManualLoanTrade(state,borrower,'collateral-placed',{manual:true,loanId:loan.id,intentId:loan.collateralTrade.intentId,reference:loan.reference,nativeTradeId,checked:true,reviewRevision:state.revision})).state;
  const context={page:true,route:'https://www.torn.com/trade.php#step=view&ID='+nativeTradeId,accountId:owner,tradeId:nativeTradeId,reference:loan.reference,referenceEvidence:'loan-reference',ambiguous:false};
  const view=()=>({...project(state,owner),user:{id:owner}});
  let writes=0;
  const transport={canRestore:()=>true,async request(path,body){
-  assert.equal(path,'bank');
-  if(body){
-   writes++;
-   assert.equal(body.action,'approveCollateralShortfall');assert.equal(body.revision,state.revision);
-   state=applyAction(state,owner,body.action,body.payload);state.revision++;
-  }
-  return view();
+  if(path==='bank'){assert.equal(body,undefined);return view();}
+  assert.equal(path,'loan-trade');assert.equal(body.action,'funds-added');
+  assert.equal(body.approveShortfall,true);assert.equal(body.reviewRevision,state.revision);
+  writes++;
+  const result=await applyManualLoanTrade(state,owner,body.action,body);state=result.state;state.revision++;
+  return {...view(),tradeCheck:result.tradeCheck};
  }};
  const controller=createTradeLoanDetailsController({transport,readContext:()=>context});
- await controller.setOpen(true);
- const request={loanId:loan.id,collateralMinimum:70e6,reason:'Reviewed a lower credited market value.'};
- await controller.approveCollateralShortfall({...request,loanId:'different-loan'});
- assert.equal(writes,0);
- await controller.approveCollateralShortfall(request);
- assert.equal(writes,1);assert.equal(controller.getState().reviewError,'');
- assert.equal(fundingRecord(state).collateralRequired,70e6);assert.match(controller.getState().success,/borrower must confirm/i);
+ await controller.setOpen(true);assert.equal(controller.beginReview('funds-added'),true);
+ const input={...values,cashCollateral:'50m',approveShortfall:true,shortfallReason:'Accept actual posted collateral.'};
+ await controller.submitReview({...input,shortfallReason:''});assert.equal(writes,0);
+ await controller.submitReview(input);assert.equal(writes,1);assert.equal(controller.getState().reviewError,'');
+ const saved=fundingRecord(state);
+ assert.equal(saved.collateralRequired,75e6);assert.equal(saved.tradeFlow.fundsAdded.shortfall.credited,60.08e6);
+ assert.equal(saved.tradeFlow.fundsAdded.shortfall.reason,input.shortfallReason);
  controller.dispose();
 });
