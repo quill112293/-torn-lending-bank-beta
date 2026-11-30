@@ -285,3 +285,15 @@ test('manual form interaction records consent and declared values without needin
   dom.window.close();
  }
 });
+
+test('owner can see the shortfall action while reviewing funds and both participants see the approved minimum',()=>{
+ const exception={original:10e6,minimum:9e6,waived:1e6,reason:'Accepted market credit.',by:OWNER,at:'2026-11-16T12:30:00.000Z'};
+ for(const [role,userId] of [['owner',OWNER],['borrower',BORROWER]]){
+  const m=model({role,userId,stage:'collateral_placed',loan:{collateralRequired:9e6,collateralException:exception},reviewAction:role==='owner'?'funds-added':null});
+  m.data.state.applications[0].status='approved';
+  const html=render(m);
+  assert.equal(html.includes('<summary>Approve reduced collateral</summary>'),role==='owner');
+  for(const label of ['Approved minimum','$9,000,000','Shortfall approved','$1,000,000','Original requirement','$10,000,000','Accepted market credit.'])assert.ok(html.includes(label),label);
+  if(role==='owner')assert.match(html,/Enter the actual borrower cash shown in Torn/);
+ }
+});

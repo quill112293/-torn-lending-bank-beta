@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import TB from '../lib/engine.js';
+import {acceptTradeRoute,loanAcceptPolicy} from '../src/trade-accept-guard.js';
 import {applyAction} from '../lib/operations.js';
 import {prepareCollateralTrade,claimCollateralTrade,recordCollateralTrade} from '../lib/collateral-trade.js';
 import {applyLoanTrade} from '../lib/loan-trade.js';
@@ -265,4 +266,77 @@ test('a second distinct API receipt cannot be hidden behind one manual funding c
  assert.equal(receipt.status,'review');assert.equal(receipt.manualFundingReview,true);assert.equal(receipt.manualFundingMismatch,true);assert.match(receipt.reason,/different API receipt/);assert.deepEqual(flagged.ledger,state.ledger);
  const pending=await ready(),firstPending=completedAPITrade(pending),twice=reconcileTrade(reconcileTrade(pending,owner,firstPending).state,owner,{...firstPending,id:firstPending.id+1}).state;
  await assert.rejects(step(twice,owner,'complete'),/Imported trade evidence conflicts/);
+});
+
+
+function shortfallApplication({cash=9e6,items=[]}={}){
+ let state=TB.newState();
+ state.bankOnline=true;
+ state.rules.faction[0].coll=1;
+ TB.topup(state,1e9,'Initial recorded funds');
+ TB.person(state,borrower).memberProgram='faction';
+ const application=TB.sampleApp({borrowerId:borrower,tier:0,requested:10e6,cashCollateral:cash,items});
+ return applyAction(state,borrower,'apply',{...application,acceptPreapproval:true},TB.today(),{networth:1e9,factionMember:true,checkedAt:new Date().toISOString()});
+}
+
+function openShortfallTrade(state){
+ const loan=fundingRecord(state);
+ const intent=prepareCollateralTrade(state,borrower,{loanId:loan.id,recipientId:owner});
+ claimCollateralTrade(state,borrower,{loanId:loan.id,intentId:intent.intentId});
+ recordCollateralTrade(state,borrower,{loanId:loan.id,intentId:intent.intentId,reference:loan.reference,uiTradeId:nativeTradeId});
+ return state;
+}
+const reason='Owner accepts the one million collateral shortfall.';
+
+test('manual approval of 9M credited items against a 10M requirement preserves principal, discount and custody',async()=>{
+ const pending=shortfallApplication({cash:0,items:[{itemId:206,name:'Xanax',qty:10,reference:1e6}]});
+ const decision={id:pending.applications[0].id,amount:10e6,checks:true,reason};
+ assert.equal(pending.applications[0].status,'pending');
+ const baseline=await placed(openShortfallTrade(applyAction(pending,owner,'approve',decision)));
+ const checked={cashCollateral:0,itemReference:10e6,notes:'Checked ten Xanax at one million each.',fundsAmount:10e6};
+ await assert.rejects(step(baseline,owner,'funds-added',checked),/required credited value/);
+ const approved=applyAction(pending,owner,'approve',{...decision,collateralMinimum:9e6});
+ const before=fundingRecord(approved);
+ assert.deepEqual(before.collateralException,{original:10e6,minimum:9e6,waived:1e6,by:owner,at:before.collateralException.at,reason});
+ assert.deepEqual(approved.audit.at(-1).collateralException,before.collateralException);
+ assert.equal(before.collateralConfirmed,false);
+ const state=await placed(openShortfallTrade(approved));
+ await assert.rejects(step(state,owner,'funds-added',{...checked,itemReference:9999999}),/required credited value/);
+ await assert.rejects(step(state,owner,'funds-added',{...checked,fundsAmount:9e6}),/exact approved loan amount/);
+ const ready=await step(state,owner,'funds-added',checked);
+ const route=acceptTradeRoute('https://www.torn.com/trade.php#step=view&ID='+nativeTradeId,borrower);
+ assert.equal((await loanAcceptPolicy({user:{id:borrower},role:'borrower',state:ready.state},route,{reference:before.reference})).ready,true);
+ const final=(await step(ready.state,owner,'complete')).state;
+ assert.equal(final.loans[0].fundsReceived.amount,10e6);
+ assert.equal(final.loans[0].collateralConfirmed.amount,9e6);
+ assert.equal(final.collateral[0].amount,9e6);
+ assert.equal(final.receipts[0].cash,0);
+ assert.equal(final.receipts[0].items[0].qty,10);
+ assert.equal(final.ledger.filter(entry=>entry.type==='disbursement').length,1);
+});
+
+test('an owner can amend a linked approved trade before funding, with renewed consent and accurate cash',async()=>{
+ const original=await placed(openShortfallTrade(shortfallApplication({cash:12e6})));
+ const loan=fundingRecord(original),payload={id:loan.id,collateralMinimum:9e6,reason};
+ assert.equal(loan.autoApproved,true);
+ for(const actor of [borrower,outsider]){
+  assert.throws(()=>applyAction(original,actor,'approveCollateralShortfall',payload),/owner/);
+ }
+ for(const minimum of [null,'',-1,9.1,10e6,11e6]){
+  assert.throws(()=>applyAction(original,owner,'approveCollateralShortfall',{...payload,collateralMinimum:minimum}),/whole-dollar/);
+ }
+ assert.throws(()=>applyAction(original,owner,'approveCollateralShortfall',{...payload,reason:' '}),/reason/);
+ const updated=applyAction(original,owner,'approveCollateralShortfall',payload);
+ const checked={cashCollateral:9e6,itemReference:0,fundsAmount:10e6};
+ assert.equal(fundingRecord(updated).collateralTrade.uiTradeId,nativeTradeId);
+ await assert.rejects(step(updated,owner,'funds-added',checked),/accept/);
+ const state=await placed(updated);
+ await assert.rejects(step(state,owner,'funds-added',{...checked,cashCollateral:8999999}),/required credited value/);
+ const ready=await step(state,owner,'funds-added',checked);
+ assert.throws(()=>applyAction(ready.state,owner,'approveCollateralShortfall',payload),/awaiting collateral/);
+ const final=(await step(ready.state,owner,'complete')).state;
+ assert.equal(final.receipts[0].cash,9e6);
+ assert.equal(final.receipts[0].outgoing,10e6);
+ assert.equal(final.loans[0].collateralConfirmed.cash,9e6);
+ assert.throws(()=>applyAction(final,owner,'approveCollateralShortfall',payload),/awaiting collateral/);
 });

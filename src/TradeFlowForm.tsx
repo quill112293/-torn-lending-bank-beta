@@ -34,7 +34,7 @@ export default function TradeFlowForm({linkOnPlacement=false,requiresTermsAccept
   reset:'Confirm that this trade did not complete and that all offered loan funds have been removed or returned before resetting its confirmations. This releases the bank’s reservation so the trade can be reviewed again.'
  };
  const confirmations={
-  'collateral-placed':'I placed the listed collateral, including the displayed cash and item quantities, in this trade.',
+  'collateral-placed':loan.collateralException?'I placed the agreed collateral and listed item quantities for the approved minimum of '+money(loan.collateralRequired)+'.':'I placed the listed collateral, including the displayed cash and item quantities, in this trade.',
   'funds-added':`I checked the listed collateral and its item quantities, accept the recorded collateral values, and added exactly ${money(loan.principal)} for ${loan.reference}.`,
   complete:`I manually verified that this trade completed in full: the borrower received ${money(loan.principal)} and staff received the agreed collateral for ${loan.reference}. Close this trade ticket and activate the loan.`,
   refresh:'Reload this trade’s saved confirmations.',
@@ -59,6 +59,7 @@ export default function TradeFlowForm({linkOnPlacement=false,requiresTermsAccept
  return <form ref={formRef} className='stack tight' aria-label={tradeFlowLabels[action]} aria-busy={saving} noValidate onSubmit={submit} onChange={event=>{if(event.target.name===validation?.field)setValidation(null);}}>
   <h3 ref={heading} tabIndex={-1}>{tradeFlowLabels[action]}</h3>
   <p>{descriptions[action]}</p>
+  {loan.collateralException&&<p className='notice'>The owner approved a collateral minimum of <strong>{money(loan.collateralRequired)}</strong> for this trade, a reduction of {money(loan.collateralException.waived)}.</p>}
   <dl className='breakdown'>
    <div><dt>Exact trade description</dt><dd><strong>{loan.reference}</strong></dd></div>
    <div><dt>Approved principal</dt><dd><strong>{money(loan.principal)}</strong></dd></div>
@@ -83,7 +84,7 @@ export default function TradeFlowForm({linkOnPlacement=false,requiresTermsAccept
   {collateralReview&&<>
    <h3>Collateral and funds checked by staff</h3>
    <p className='micro'>Compare these amounts and the item quantities above with the open trade before confirming. Amounts such as 500k, 25m or 1b are accepted.</p>
-   <label className='field'><span>Cash collateral in this trade</span><input name='cashCollateral' type='text' inputMode='decimal' defaultValue={reviewed?.cash??plan?.cashCollateral??''} required disabled={saving} {...fieldFeedback('cashCollateral')}/><small>Cash confirmed from the borrower, matching the approved collateral proposal.</small>{fieldError('cashCollateral')}</label>
+   <label className='field'><span>Cash collateral in this trade</span><input name='cashCollateral' type='text' inputMode='decimal' defaultValue={reviewed?.cash??(loan.collateralException&&plan?.cashCollateral?'':plan?.cashCollateral??'')} required disabled={saving} {...fieldFeedback('cashCollateral')}/><small>{loan.collateralException?'Enter the actual borrower cash shown in Torn.':'Cash confirmed from the borrower, matching the approved collateral proposal.'}</small>{fieldError('cashCollateral')}</label>
    <label className='field'><span>Accepted item market value</span><input name='itemReference' type='text' inputMode='decimal' defaultValue={itemValue} required disabled={saving} {...fieldFeedback('itemReference')}/><small>Total reviewed market value of the listed items{Number.isFinite(credit)?'; credited at '+(credit*100).toLocaleString('en-US')+'%':''}. Use 0 when no items are offered.</small>{fieldError('itemReference')}</label>
    {piAllowed&&<label className='field'><span>Accepted PI payment value</span><input name='piAmount' type='text' inputMode='decimal' defaultValue={reviewed?.piAmount??plan?.piCollateral??0} disabled={saving}/><small>Eligible PI payment value reviewed separately from the trade’s cash and items.</small></label>}
    <label className='field'><span>Item / PI valuation notes and source</span><textarea name='notes' rows={3} minLength={needsValuationNotes?10:undefined} maxLength={1000} defaultValue={reviewed?.notes||''} required={needsValuationNotes} disabled={saving} {...fieldFeedback('notes')}/><small>Include the accepted values and their source when using item or PI payment collateral.</small>{fieldError('notes')}</label>
