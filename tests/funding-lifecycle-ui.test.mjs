@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {JSDOM} from 'jsdom';
 import TB from '../lib/engine.js';
+import {applyAction,project} from '../lib/operations.js';
 
 const directory=await mkdtemp(join(process.cwd(),'node_modules/.bank-funding-ui-'));
 test.after(()=>rm(directory,{recursive:true,force:true}));
@@ -36,12 +37,20 @@ function fixture(role='owner'){
 
 const forbiddenControls=/^(Confirm terms|Verify collateral in Torn|Record PI payment collateral|Record disbursement|Verify funds|Verify and accept collateral|Accept PI payment collateral)$/;
 
-test('approved requests remain in Applications with trade-only checks and appear in Loans only after funding',async()=>{
- for(const role of ['owner','borrower']){
+function setupDom(){
   const dom=new JSDOM('<div id="root"></div>',{url:'https://bank.example/',pretendToBeVisual:true});
   const saved=new Map();
   const globals={window:dom.window,document:dom.window.document,location:dom.window.location,localStorage:dom.window.localStorage,navigator:dom.window.navigator,requestAnimationFrame:dom.window.requestAnimationFrame.bind(dom.window),cancelAnimationFrame:dom.window.cancelAnimationFrame.bind(dom.window),IS_REACT_ACT_ENVIRONMENT:true};
   for(const [name,value] of Object.entries(globals)){saved.set(name,Object.getOwnPropertyDescriptor(globalThis,name));Object.defineProperty(globalThis,name,{value,writable:true,configurable:true});}
+  return {dom,close(){
+   for(const [name,descriptor] of saved)if(descriptor)Object.defineProperty(globalThis,name,descriptor);else delete globalThis[name];
+   dom.window.close();
+  }};
+}
+
+test('approved requests remain in Applications with trade-only checks and appear in Loans only after funding',async()=>{
+ for(const role of ['owner','borrower']){
+  const {dom,close}=setupDom();
   let root;
   try{
    const data=fixture(role),requests=[];
@@ -60,6 +69,7 @@ test('approved requests remain in Applications with trade-only checks and appear
    assert.match(document.querySelector('main').textContent,/close the (?:trade )?ticket and (?:create the active|activate your) loan/);
    assert.doesNotMatch(document.querySelector('main').textContent,/Awaiting borrower funds review|Verify loan funds added|Verify completed transfer/);
    assert.doesNotMatch(document.querySelector('main').textContent,/Linked loan/);
+   if(role==='owner')assert.match(document.querySelector('main').textContent,/Waiting for the borrower to create the trade/);
    assert.equal([...document.querySelectorAll('button')].some(button=>forbiddenControls.test(button.textContent.trim())),false);
    if(role==='borrower')assert.ok([...document.querySelectorAll('button')].some(button=>button.textContent==='Withdraw request'));
    const funded=data.state.fundingRequests.pop();
@@ -96,9 +106,71 @@ test('approved requests remain in Applications with trade-only checks and appear
    assert.equal(requests.every(request=>request.path==='bank'&&request.body===undefined),true);
   }finally{
    if(root)await act(async()=>root.unmount());
-   for(const [name,descriptor] of saved)if(descriptor)Object.defineProperty(globalThis,name,descriptor);else delete globalThis[name];
-   dom.window.close();
+   close();
   }
+ }
+});
+
+test('a borrower viewing Applications can start the assigned trade after staff manually approve an exception',async()=>{
+ const {dom,close}=setupDom();
+ let root;
+ try{
+  let state=TB.newState();
+  state.bankOnline=true;
+  TB.topup(state,1e9,'Test funds');
+  TB.person(state,borrower).memberProgram='external';
+  const profile={networth:1e9,checkedAt:new Date().toISOString()};
+  state=applyAction(state,borrower,'apply',{name:'Borrower',lane:'external',tier:0,kind:'exception',product:'bank',requested:250e6,cashCollateral:200e6,investmentDays:90,networth:profile.networth,acceptPreapproval:true},state.testDate,profile);
+  const application=state.applications[0];
+  assert.equal(application.status,'pending');
+  const writes=[];
+  const transport={ready:Promise.resolve(),getSavedKey:()=>'',canRestore:()=>true,hasSession:()=>true,notice:()=>'',request:async(path,body)=>{
+   assert.equal(path,'bank');
+   if(body){
+    writes.push(body.action);
+    assert.equal(body.revision,state.revision);
+    state=applyAction(state,borrower,body.action,body.payload);
+    state.revision++;
+   }
+   return {...project(state,borrower),user:{id:borrower,name:'Borrower',profile}};
+  }};
+  let destination;
+  dom.window.open=()=>({location:{replace(url){destination=new URL(url);}}});
+  await act(async()=>{root=mount(document.getElementById('root'),{transport,bankOrigin:'https://bank.example',keyRole:'Borrower'});});
+  const click=async node=>{assert.ok(node);await act(async()=>node.click());};
+  const tradeButton=()=>document.querySelector('[aria-label="Create loan trade"] button.primary');
+  await click(document.querySelector('[data-bank-tab="Applications"]'));
+  assert.equal(tradeButton(),null);
+  state=applyAction(state,owner,'approve',{id:application.id,amount:225e6,reason:'Adjusted amount approved',checks:true});
+  state.revision++;
+  await act(async()=>document.dispatchEvent(new dom.window.Event('visibilitychange')));
+  assert.equal(document.querySelector('h2').textContent,'Applications');
+  assert.equal(tradeButton().textContent,'Create a trade');
+  assert.equal(document.querySelector('[aria-label="Trade with"]').value,owner);
+  await click(tradeButton());
+  const request=state.fundingRequests[0],intent=request.collateralTrade;
+  assert.equal(request.principal,225e6);
+  assert.equal(intent.reference,application.reference);
+  assert.equal(intent.recipientId,owner);
+  const params=new URLSearchParams(destination.hash.slice(1));
+  assert.equal(destination.origin+destination.pathname,'https://www.torn.com/trade.php');
+  assert.equal(params.get('tlbLoan'),request.id);
+  assert.equal(params.get('tlbIntent'),intent.intentId);
+  assert.deepEqual(writes,['prepareCollateralTrade']);
+  assert.equal(state.loans.length,0);
+  await click(document.querySelector('button.record'));
+  assert.equal(tradeButton().textContent,'Create a trade');
+  assert.match(document.querySelector('main').textContent,/explicitly accept the current loan terms/);
+  const input={loanId:request.id,intentId:intent.intentId,reference:intent.reference,uiTradeId:'123456'};
+  state=applyAction(state,borrower,'claimCollateralTrade',input);
+  state=applyAction(state,borrower,'recordCollateralTrade',input);
+  await click(document.querySelector('[aria-label="Refresh bank"]'));
+  await click(document.querySelector('[data-bank-tab="Applications"]'));
+  assert.equal(tradeButton(),null);
+  assert.equal(document.querySelector('a[href*="step=view"]').textContent,'Open trade');
+ }finally{
+  if(root)await act(async()=>root.unmount());
+  close();
  }
 });
 
