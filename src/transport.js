@@ -142,8 +142,29 @@ export function createTransport(origin, {native = false, onExpired = () => {}, s
     record(driver, 'ok', res);
     return data;
   }
+  async function rememberApiKey(value, expectedAccountId, {isCurrent = () => true} = {}) {
+    const key = typeof value === 'string' ? value.trim() : '', accountId = String(expectedAccountId ?? '');
+    if (!validTornKey(key)) throw Error('Enter a valid 16-character Torn API key.');
+    if (!/^[1-9]\d{0,9}$/.test(accountId)) throw Error('Confirm your current Torn account before saving a key.');
+    await ready;
+    if (signingOut || !hasSession()) throw Error('Your bank session ended. Open the bank and sign in again.');
+    const startEpoch = epoch, sessionToken = bearer, sessionExpiry = expiresAt, previousKey = savedKey;
+    const sameSession = () => !signingOut && epoch === startEpoch && bearer === sessionToken && expiresAt === sessionExpiry && hasSession();
+    if (!isCurrent()) throw Error('The current trade or Torn account changed. Refresh the loan details before saving a key.');
+    // Omitting id makes the authenticated endpoint check only its own account.
+    // Reusing this session also retains the enriched profile written by check;
+    // a new link would overwrite it with the login endpoint's slim profile.
+    const checked = await request('check', {key});
+    if (!sameSession() || savedKey !== previousKey) throw Error('Your bank login changed. Refresh before saving a key.');
+    if (String(checked?.profile?.id ?? '') !== accountId) throw Error('Use the API key belonging to your current Torn account.');
+    if (!isCurrent()) throw Error('The current trade or Torn account changed. Refresh the loan details before saving a key.');
+    savedKey = key; remembered = true; notice = '';
+    await persist({origin, token: sessionToken, expiresAt: sessionExpiry, apiKey: key});
+    if (!sameSession() || savedKey !== key) throw Error('Your bank login changed. Refresh before continuing.');
+    return {remembered, notice};
+  }
   return {
-    ready, request, hasSession, clear, getSavedKey: () => savedKey, canRestore: () => hasSession() || !!savedKey, isRemembered: () => remembered && hasSession(), notice: () => notice,
+    ready, request, rememberApiKey, hasSession, clear, getSavedKey: () => savedKey, canRestore: () => hasSession() || !!savedKey, isRemembered: () => remembered && hasSession(), notice: () => notice,
     diagnostics: () => ({bankOrigin: origin, native, sessionActive: hasSession(), remembered: remembered && hasSession(),
       storage: ['torn-pda', 'userscript', 'browser'].includes(store.kind) ? store.kind : 'custom',
       capabilities: {pdaGet: typeof PDA_httpGet === 'function', pdaPost: typeof PDA_httpPost === 'function', userscriptRequest: typeof GM_xmlhttpRequest === 'function', browserFetch: typeof fetch === 'function'},

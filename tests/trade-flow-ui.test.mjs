@@ -27,6 +27,8 @@ const removedNames=['Verify collateral','Verify loan funds added','Accept trade 
 const stages=['collateral_placed','funds_added','completed'];
 const inputTag=(html,name)=>html.match(new RegExp('<input[^>]*name="'+name+'"[^>]*>'))?.[0];
 const button=(html,label)=>html.match(new RegExp('<button[^>]*>'+label+'<\\/button>'))?.[0];
+// Optional key setup is a separate form; manual trade confirmations still need no key.
+function withoutKeySetup(html){const dom=new JSDOM(html);dom.window.document.querySelector('[aria-label="Trade API key"]')?.remove();const trade=dom.window.document.body.innerHTML;dom.window.close();return trade;}
 function flow(stage){
  if(!stage)return undefined;
  const out={version:2,verificationMode:'manual',intentId:'TRADE-1',reference:REF,borrowerId:BORROWER,staffId:OWNER,nativeTradeId:PAGE_ID,stage};
@@ -131,7 +133,8 @@ test('manual confirmation forms need no Torn API key or API trade ID for either 
  for(const savedKeyAvailable of [true,false])for(const [stage,reviewAction,role,userId] of [[undefined,'collateral-placed','borrower',BORROWER],['collateral_placed','funds-added','owner',OWNER],['funds_added','complete','owner',OWNER],['funds_added','reset','owner',OWNER]]){
   const html=render(model({stage,reviewAction,role,userId,savedKeyAvailable,savedKey:'PRIVATEKEY123456'}));
   assert.match(html,/<form/);assert.match(html,/This is a manual confirmation/);
-  assert.doesNotMatch(html,/name="key"|name="tradeId"|type="password"|Create suitable Torn key|Torn API key|PRIVATEKEY123456|Torn API completed loan trade/);
+  assert.doesNotMatch(withoutKeySetup(html),/name="key"|name="tradeId"|type="password"|Create suitable Torn key|Torn API key|Torn API completed loan trade/);
+  assert.doesNotMatch(html,/PRIVATEKEY123456/);
  }
 });
 
@@ -176,7 +179,7 @@ test('manual completion closes the trade ticket and reports the active repayment
   const html=render(model({stage:'completed',role,userId}));assert.match(html,/aria-label="Completed loan trade"/);assert.match(html,/Trade ticket completed/);assert.match(html,/trade ticket is closed/);assert.match(html,/loan is active for repayments/);
   assert.match(html,/Loan funds transferred<\/dt><dd><strong>\$100,000,000/);assert.match(html,/Collateral received and credited<\/dt><dd>\$51,000,000/);
   assert.match(html,/Manually confirmed by/);assert.match(html,/Lender fixture \[3542697\]/);assert.match(html,/16\/11\/2026, 12:45:00 UTC/);assert.match(html,/Manual staff confirmation/);assert.match(html,/Linked Torn trade<\/dt><dd>11687899/);
-  assert.doesNotMatch(html,/Torn API trade ID|Torn API completed loan trade|Reserved for this trade|<form/);for(const name of names)assert.equal(button(html,name),undefined);
+  assert.doesNotMatch(withoutKeySetup(html),/Torn API trade ID|Torn API completed loan trade|Reserved for this trade|<form/);for(const name of names)assert.equal(button(html,name),undefined);
  }
 });
 
@@ -215,12 +218,12 @@ test('saving disables each manual input and stale loan review bindings show no f
  const html=render(model({stage:'collateral_placed',reviewAction:'funds-added',saving:true}));assert.match(html,/<select[^>]*disabled=""/);assert.match(button(html,'Refresh loan details'),/disabled=""/);
  for(const name of ['cashCollateral','itemReference','piAmount','fundsAmount','checked'])assert.match(inputTag(html,name),/disabled=""/);
  assert.match(html,/<textarea[^>]*disabled=""/);assert.match(button(html,'Saving confirmation…'),/disabled=""/);assert.match(button(html,'Cancel review'),/disabled=""/);
- const stale=model({stage:'collateral_placed',reviewAction:'funds-added'});stale.review.loanId='OTHER-LOAN';assert.doesNotMatch(render(stale),/<form/);
+ const stale=model({stage:'collateral_placed',reviewAction:'funds-added'});stale.review.loanId='OTHER-LOAN';assert.doesNotMatch(withoutKeySetup(render(stale)),/<form/);
 });
 
 test('failed saves remain visible beside actions without claiming completed transfer',()=>{
  const html=render(model({stage:'funds_added',review:null,reviewError:'The request changed. Refresh and check it again.',success:'Continue in Torn after reviewing the funds.'}));
- assert.match(html,/<p[^>]*tabindex="-1"[^>]*role="alert"[^>]*>The request changed/);assert.match(html,/<p role="status"[^>]*>Continue in Torn/);assert.doesNotMatch(html,/aria-label="Completed loan trade"|<form/);
+ assert.match(html,/<p[^>]*tabindex="-1"[^>]*role="alert"[^>]*>The request changed/);assert.match(html,/<p role="status"[^>]*>Continue in Torn/);assert.doesNotMatch(withoutKeySetup(html),/aria-label="Completed loan trade"|<form/);
  assert.ok(html.indexOf('role="alert"')>html.indexOf('>Reset trade review</button>'));
 });
 

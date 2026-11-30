@@ -1,4 +1,4 @@
-import React,{useEffect,useRef} from 'react';
+import React,{useEffect,useId,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import ExpectedCollateral from './ExpectedCollateral';
 import TradeFlowForm,{tradeFlowLabels} from './TradeFlowForm';
@@ -8,12 +8,48 @@ import {tradeReplacementEligibility} from '../lib/trade-replacement.js';
 import {hasAcceptedLoanTerms} from '../lib/loan-terms.js';
 import {readCreatedTradeReview,clearCreatedTradeReview} from './trade-handoff.js';
 import {createTradeLoanDetailsController,readTradeLoanContext,tradeDetailLoans,tradeLoanSelectionNotice,loanTradeActions} from './trade-loan-match.js';
+import {customKeyLink} from './key-link.js';
 
 const money=value=>Number.isSafeInteger(value)&&value>=0?'$'+value.toLocaleString('en-US'):'Unavailable';
 const status=loan=>loan.fundingReconciliation?'Funding evidence needs reconciliation':loan.status==='approved'?'Approved application · awaiting transfer':loan.status==='withdrawn'?'Withdrawn':String(loan.status||'Unknown').replace(/^./,letter=>letter.toUpperCase());
 const bankUrl='https://www.torn.com/bank.php';
 const date=value=>Number.isFinite(Date.parse(value))?new Date(value).toLocaleString('en-GB',{timeZone:'UTC'})+' UTC':'Unavailable';
 const primaryActions=['collateral-placed','funds-added','complete'];
+
+export function TradeApiKey({model,keyRole='Borrower',onSave=async()=>false}){
+ const [editing,setEditing]=useState(false);
+ const input=useRef(null),feedback=useRef(null),helpId=useId(),errorId=useId();
+ const busy=!!(model.loading||model.saving||model.apiKeySaving),canSave=!!model.data;
+ const showEditor=editing||!model.savedKeyAvailable,canShowForm=canSave||!!(model.loading&&model.context?.accountId);
+ useEffect(()=>{if(!model.apiKeyError)return;feedback.current?.focus({preventScroll:true});feedback.current?.scrollIntoView?.({block:'nearest',inline:'nearest'});},[model.apiKeyError]);
+ async function save(event){
+  event.preventDefault();if(busy||!canSave)return;
+  const value=input.current?.value||'';if(input.current)input.current.value='';
+  if(await onSave(value))setEditing(false);
+ }
+ return <section className='trade-api-key stack tight' aria-label='Trade API key'>
+  <h3>Torn API key</h3>
+  <p className='micro'>{model.savedKeyAvailable?'A key is available for your bank connection. You can replace it here.':'Create or paste your Torn API key here to connect live checks.'}</p>
+  <div className='actions'>
+   <a className='secondary' href={customKeyLink(keyRole)} target='_blank' rel='noopener noreferrer' aria-disabled={busy} onClick={event=>{if(busy){event.preventDefault();return;}setEditing(true);}}>Create API Key</a>
+   {canSave&&!showEditor&&<button className='secondary' type='button' disabled={busy} onClick={()=>setEditing(true)}>Use another key</button>}
+  </div>
+  {canShowForm&&showEditor&&<form aria-label='Save Torn API key' className='stack tight' noValidate onSubmit={save}>
+   <p id={helpId} className='micro'>Create the key in Torn, copy it, then return to this trade and paste it below.</p>
+   <label className='field'>Torn API key<input ref={input} name='tornApiKey' type='password' autoComplete='off' autoCapitalize='none' autoCorrect='off' spellCheck={false} required disabled={busy} placeholder='Paste your 16-character key' aria-describedby={helpId+(model.apiKeyError?' '+errorId:'')} aria-invalid={model.apiKeyError?true:undefined}/></label>
+   <details className='privacy'><summary>How this key is used</summary><table><tbody>
+    <tr><th>Purpose</th><td>Connect your Torn account and run the bank’s profile, trade and investment checks.</td></tr>
+    <tr><th>Key storage and sharing</th><td>Sent securely to this bank server and Torn. Remembered on this device until you log out in Connections. Never saved to the bank database or shown to staff.</td></tr>
+    <tr><th>Stored data</th><td>Your Torn ID, name, profile checks and bank records are stored by the bank. Authorized staff can see loan information; borrowers see their own records.</td></tr>
+    <tr><th>Custom permissions</th><td>User: basic, profile, personalstats, job, trades, trade and money. Torn: items. Review these permissions on Torn before copying the key.</td></tr>
+   </tbody></table></details>
+   <div className='actions'><button type='submit' className='primary' disabled={busy}>{model.apiKeySaving?'Saving key…':'Save key & refresh'}</button>{model.savedKeyAvailable&&<button type='button' className='secondary' disabled={busy} onClick={()=>{if(input.current)input.current.value='';setEditing(false);}}>Cancel</button>}</div>
+  </form>}
+  {!canShowForm&&<p className='micro'>Open the bank and sign in before saving a key here.</p>}
+  {model.apiKeyError&&<p id={errorId} ref={feedback} tabIndex={-1} role='alert' className='notice amber'>{model.apiKeyError}</p>}
+  {model.apiKeyMessage&&<p role='status' className='notice'>{model.apiKeyMessage}</p>}
+ </section>;
+}
 
 function actor(data,loan,id){const name=String(id)===String(loan.borrowerId)?loan.name:data.state?.staff?.find(person=>String(person.id)===String(id))?.name;return (name?name+' ':'')+'['+id+']';}
 function TradeProgress({data,loan,tradeCheck,requiresTermsAcceptance=false}){
@@ -51,12 +87,13 @@ function TradeProgress({data,loan,tradeCheck,requiresTermsAcceptance=false}){
  </section>;
 }
 
-export function TradeLoanDetails({model,onOpen=()=>{},onRefresh=()=>{},onSelect=()=>{},onBeginReview=()=>{},onCancelReview=()=>{},onSubmitReview=()=>{}}){
+export function TradeLoanDetails({model,onOpen=()=>{},onRefresh=()=>{},onSelect=()=>{},onBeginReview=()=>{},onCancelReview=()=>{},onSubmitReview=()=>{},onSaveApiKey=async()=>false}){
  const reviewFeedback=useRef(null);
  useEffect(()=>{if(!model.reviewError)return;const node=reviewFeedback.current;node?.focus({preventScroll:true});node?.scrollIntoView?.({block:'nearest',inline:'nearest'});},[model.reviewError]);
  const loans=tradeDetailLoans(model.data),loan=loans.find(record=>record.id===model.selectedLoanId);
  const notice=tradeLoanSelectionNotice(loan,loans,model.context);
  const isStaff=['owner','vault','staff'].includes(model.data?.role);
+ const saving=!!(model.saving||model.apiKeySaving);
  const historical=loan&&(loan.status!=='approved'||!!loan.collateralConfirmed);
  const eligible=loanTradeActions(model.data,loan),flow=loan?.tradeFlow;
  const replacement=loan?tradeReplacementEligibility(model.data.state,loan,String(model.data.user.id)):{available:false,canReplace:false,canReconcile:false,reason:''};
@@ -73,13 +110,13 @@ export function TradeLoanDetails({model,onOpen=()=>{},onRefresh=()=>{},onSelect=
  return <details className='trade-loan-details' open={model.open} onToggle={event=>onOpen(event.currentTarget.open)}>
   <summary><strong>Loan details</strong><span>Torn Lending Bank</span></summary>
   <div className='trade-loan-content'>
-   <div className='actions'><button className='secondary' type='button' disabled={model.loading||model.saving} onClick={onRefresh}>Refresh loan details</button><a className='secondary' href={bankUrl}>Open bank</a></div>
+   <div className='actions'><button className='secondary' type='button' disabled={model.loading||saving} onClick={onRefresh}>Refresh loan details</button><a className='secondary' href={bankUrl}>Open bank</a></div>
    {model.loading&&<p role='status'>Loading your approved applications and loans…</p>}
    {model.error&&<p role='alert' className='notice amber'>{model.error}</p>}
    {model.success&&<p role='status' className='notice'>{model.success}</p>}
    {model.preparedTradeUrl&&<p className='notice'><a className='primary' href={model.preparedTradeUrl}>Continue in Torn</a> to create the replacement trade.</p>}
    {model.data&&<>
-    <label className='field'>Select application or loan<select value={model.selectedLoanId} disabled={model.saving} onChange={event=>onSelect(event.target.value)}>
+    <label className='field'>Select application or loan<select value={model.selectedLoanId} disabled={saving} onChange={event=>onSelect(event.target.value)}>
      <option value=''>Choose an application or loan</option>
      {loans.map(record=><option key={record.id} value={record.id}>{record.reference||record.id} · {record.name||'Borrower'} [{record.borrowerId}] · {status(record)}</option>)}
     </select></label>
@@ -109,7 +146,7 @@ export function TradeLoanDetails({model,onOpen=()=>{},onRefresh=()=>{},onSelect=
      {!needsReconciliation&&replacement.available&&<section aria-label='Expired loan trade' className='stack tight'>
       <p>If this trade expired or was cancelled, you can create a replacement with the same loan reference after its cash and items have been returned.</p>
       {replacement.reason&&<p className='notice amber'>{replacement.reason}</p>}
-      {!review&&<div className='actions'>{['replace-expired','reconcile-expired'].filter(action=>eligible[action]).map(action=><button type='button' key={action} className='secondary' disabled={model.saving} onClick={()=>onBeginReview(action)}>{tradeReplacementLabels[action]}</button>)}</div>}
+      {!review&&<div className='actions'>{['replace-expired','reconcile-expired'].filter(action=>eligible[action]).map(action=><button type='button' key={action} className='secondary' disabled={saving} onClick={()=>onBeginReview(action)}>{tradeReplacementLabels[action]}</button>)}</div>}
      </section>}
      {loan.collateralConfirmed&&!flow&&<p className='notice'>Collateral was already recorded for this request. Staff must reconcile that collateral before a new trade can proceed. Do not place the same collateral again.</p>}
      {!needsReconciliation&&loan.status==='approved'&&!termsAccepted&&<p className='notice amber'>{!flow?.stage?'The borrower reviews and accepts the approved loan terms in the first collateral placement step.':'Return to collateral placement in this menu so the borrower can review and accept the current terms.'}</p>}
@@ -125,13 +162,14 @@ export function TradeLoanDetails({model,onOpen=()=>{},onRefresh=()=>{},onSelect=
       <div><dt>Evidence source</dt><dd>{completion.source||'Unavailable'}</dd></div>
       {manualCompletion?<div><dt>Linked Torn trade</dt><dd>{completion.nativeTradeId||linkedTradeId||'Unavailable'}</dd></div>:<div><dt>Torn API trade ID</dt><dd>{completion.apiTradeId||'Unavailable'}</dd></div>}
      </dl></section>}
-     {!review&&<div className='actions'>{primaryActions.filter(action=>eligible[action]).map(action=><button type='button' key={action} className='primary' disabled={model.saving} onClick={()=>onBeginReview(action)}>{tradeFlowLabels[action]}</button>)}</div>}
+     {!review&&<div className='actions'>{primaryActions.filter(action=>eligible[action]).map(action=><button type='button' key={action} className='primary' disabled={saving} onClick={()=>onBeginReview(action)}>{tradeFlowLabels[action]}</button>)}</div>}
      {eligible.complete&&!completion&&<p className='micro'>After both sides complete the trade in Torn, staff selects Confirm full transfer to close the ticket and activate the loan.</p>}
-     {!review&&<div className='actions'>{['refresh','reset'].filter(action=>eligible[action]).map(action=><button type='button' key={action} className='secondary' disabled={model.saving} onClick={()=>onBeginReview(action)}>{tradeFlowLabels[action]}</button>)}</div>}
-     {review&&(tradeReplacementLabels[review.action]?<TradeReplacementForm key={loan.id+':'+loan.collateralTrade?.intentId+':'+review.action} action={review.action} state={model.data.state} loan={loan} keyRole={String(loan.borrowerId)===String(model.data.user.id)?'Borrower':'Lender'} savedKeyAvailable={!!model.savedKeyAvailable} saving={!!model.saving} blockedReason={review.action==='replace-expired'&&!replacement.canReplace?replacement.reason:''} onSubmit={onSubmitReview} onCancel={onCancelReview}/>:<TradeFlowForm linkOnPlacement={!!review.linkOnPlacement} requiresTermsAcceptance={!!review.requiresTermsAcceptance} key={loan.id+':'+review.action} action={review.action} loan={loan} application={application} piAllowed={eligible.piAllowed} saving={!!model.saving} onSubmit={onSubmitReview} onCancel={onCancelReview}/>)}
+     {!review&&<div className='actions'>{['refresh','reset'].filter(action=>eligible[action]).map(action=><button type='button' key={action} className='secondary' disabled={saving} onClick={()=>onBeginReview(action)}>{tradeFlowLabels[action]}</button>)}</div>}
+     {review&&(tradeReplacementLabels[review.action]?<TradeReplacementForm key={loan.id+':'+loan.collateralTrade?.intentId+':'+review.action} action={review.action} state={model.data.state} loan={loan} keyRole={String(loan.borrowerId)===String(model.data.user.id)?'Borrower':'Lender'} savedKeyAvailable={!!model.savedKeyAvailable} saving={saving} blockedReason={review.action==='replace-expired'&&!replacement.canReplace?replacement.reason:''} onSubmit={onSubmitReview} onCancel={onCancelReview}/>:<TradeFlowForm linkOnPlacement={!!review.linkOnPlacement} requiresTermsAcceptance={!!review.requiresTermsAcceptance} key={loan.id+':'+review.action} action={review.action} loan={loan} application={application} piAllowed={eligible.piAllowed} saving={saving} onSubmit={onSubmitReview} onCancel={onCancelReview}/>)}
     </>}
    </>}
    {model.reviewError&&<p ref={reviewFeedback} tabIndex={-1} role='alert' className='notice amber'>{model.reviewError}</p>}
+   <TradeApiKey key={String(model.context?.accountId)+':'+String(model.context?.route)} model={model} keyRole={isStaff?'Lender':'Borrower'} onSave={onSaveApiKey}/>
    {loan&&<p className='micro'>Use this panel to compare the saved request with Torn. Selecting a loan does not accept a trade or verify receipt.</p>}
   </div>
  </details>;
@@ -150,13 +188,14 @@ export function installTradeLoanDetails({document,window,transport,css=''}){
   .trade-loan-content .actions{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}.trade-loan-content select{min-width:0;max-width:100%;width:100%}
   .trade-loan-content .breakdown>div{flex-wrap:wrap;gap:8px}.trade-loan-content .breakdown dd{overflow-wrap:anywhere;min-width:0}
   .trade-loan-content .record-main{min-width:0}.trade-loan-content .record-main strong{white-space:normal;overflow-wrap:anywhere}
+  .trade-api-key{margin:16px 0;padding:16px;border:1px solid #36545d;border-radius:8px;background:#1c2d32}.trade-api-key h3{margin:0}.trade-api-key .field{min-width:0}.trade-api-key input{width:100%;box-sizing:border-box}.trade-api-key .actions{margin-bottom:0}.trade-api-key .privacy table{width:100%;table-layout:fixed}.trade-api-key .privacy th{width:30%}
   @media(max-width:480px){.trade-loan-details>summary span{display:block;margin-left:17px}.trade-loan-content .breakdown>div{display:block}.trade-loan-content .breakdown dd{text-align:left;margin-top:4px}}
  `;
  shadow.append(style,container);document.body.prepend(host);
  const root=createRoot(container);
  let controller;
  const readContext=()=>readTradeLoanContext(document,window.location.href);
- const render=model=>root.render(<TradeLoanDetails model={model} onOpen={open=>controller.setOpen(open)} onRefresh={()=>controller.refresh()} onSelect={id=>controller.select(id)} onBeginReview={action=>controller.beginReview(action)} onCancelReview={()=>controller.cancelReview()} onSubmitReview={input=>controller.submitReview(input)}/>);
+ const render=model=>root.render(<TradeLoanDetails model={model} onOpen={open=>controller.setOpen(open)} onRefresh={()=>controller.refresh()} onSelect={id=>controller.select(id)} onBeginReview={action=>controller.beginReview(action)} onCancelReview={()=>controller.cancelReview()} onSubmitReview={input=>controller.submitReview(input)} onSaveApiKey={key=>controller.saveApiKey(key)}/>);
  let reviewStorage;try{reviewStorage=window.sessionStorage;}catch{}
  controller=createTradeLoanDetailsController({transport,readContext,onChange:render,navigateToTrade:url=>window.location.assign(url),onCreatedTradeReviewConsumed:detail=>clearCreatedTradeReview(reviewStorage,detail),onTradeUpdated:()=>window.dispatchEvent(new window.Event('tlb:loan-trade-updated'))});
  render(controller.getState());

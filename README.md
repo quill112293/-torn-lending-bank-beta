@@ -2,6 +2,16 @@
 
 Standalone beta bank. Beta.37 moves faction/non-faction selection to member setup; loan applications use the saved assignment. The lender opens on Overview, borrowers retain Welcome lobby, and sign-in lasts until logout; deployment is tracked separately from source validation.
 
+## Beta.95: create and save a key from the trade menu
+
+The Loan details menu on Torn trade pages now includes **Create API Key** for both borrower and lender scripts. It opens Torn's existing custom-key builder with the bank's established permissions and role-specific key name. Copy the key from Torn, return to the same trade, and use the password field with **Save key & refresh**. An existing key can also be pasted there.
+
+Saving verifies the key against the current signed-in Torn account and remembers it in the same device storage used by Connections. It retains the current bank session and the freshly checked profile, including verified net worth and job data. The same selected loan is refreshed; each trade confirmation remains an explicit action. Account changes or navigation during verification cancel the pending save, and errors distinguish a failed check from a device that could not remember the key.
+
+Background bank refreshes preserve a partially entered key on the same account and trade. Changing account or trade clears that draft. The key stays masked, is cleared from the input after submission, and is excluded from status messages and diagnostics.
+
+Update the borrower or lender userscript to **1.1.0-beta.95** and reload Torn. This is a client update using the existing bank endpoints; it requires no database migration. Validation includes the complete automated suite and mounted DOM checks for key creation, account binding, credential persistence, background refreshes, error handling and the existing manual trade flow. Actual iPhone/Torn PDA interaction still needs an on-device check.
+
 ## Setup
 
 1. Create a NEW Cloudflare D1 database named `torn-lending-bank-beta`. Never reuse the original bank or the other installation's ID.

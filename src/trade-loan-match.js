@@ -193,7 +193,7 @@ function responseReplacement(result,bound,payload){
 // Viewing only reads the bank. Every explicit trade step rechecks its bound loan
 // before one recorded confirmation. Unknown outcomes are reconciled by reads, never replay.
 export function createTradeLoanDetailsController({transport,readContext,navigateToTrade=null,onChange=()=>{},onCreatedTradeReviewConsumed=()=>{},onTradeUpdated=()=>{}}){
- let model={open:false,loading:false,error:'',data:null,selectedLoanId:'',manual:false,context:readContext(),review:null,saving:false,reviewError:'',success:'',savedKeyAvailable:false,tradeCheck:null,preparedTradeUrl:''};
+ let model={open:false,loading:false,error:'',data:null,selectedLoanId:'',manual:false,context:readContext(),review:null,saving:false,reviewError:'',success:'',savedKeyAvailable:false,apiKeySaving:false,apiKeyError:'',apiKeyMessage:'',tradeCheck:null,preparedTradeUrl:''};
  let epoch=0,disposed=false,writeInFlight=false,boundReview=null;
  let pendingCreated=null,openingCreated=null;
  const consumedCreated=new Set(),createdKey=detail=>JSON.stringify([detail.loanId,detail.intentId,detail.nativeTradeId,detail.borrowerId]);
@@ -229,6 +229,38 @@ export function createTradeLoanDetailsController({transport,readContext,navigate
    publish({data,selectedLoanId,manual,loading:false,preparedTradeUrl:preparedUrl(data,loans.find(loan=>loan.id===selectedLoanId))});
    return {data,context,generation};
   }catch(error){if(current(generation,context))publish({error:redactedMessage(error,[savedKey()]),loading:false,data:null,selectedLoanId:'',manual:false});}
+ }
+ async function saveApiKey(raw){
+  if(disposed||writeInFlight||model.loading||!model.open)return false;
+  let key=typeof raw==='string'?raw.trim():'',previousKey=savedKey();
+  const context=readContext(),generation=epoch;
+  const stillCurrent=()=>model.open&&current(generation,context);
+  if(!validTornKey(key)){publish({apiKeyError:'Enter a valid 16-character Torn API key.',apiKeyMessage:''});return false;}
+  if(!context.page||!context.accountId||contextKey(context)!==contextKey(model.context)||String(model.data?.user?.id??'')!==context.accountId){
+   publish({apiKeyError:'Refresh the loan details with your current Torn account before saving a key.',apiKeyMessage:''});return false;
+  }
+  writeInFlight=true;cancelCreated();
+  publish({...resetReview(),apiKeySaving:true,apiKeyError:'',apiKeyMessage:''});
+  try{
+   await transport.ready;
+   if(!stillCurrent())return false;
+   await transport.rememberApiKey(key,context.accountId,{isCurrent:stillCurrent});
+   if(!stillCurrent())return false;
+   const remembered=transport.isRemembered?.()===true,loadGeneration=epoch+1;
+   const loaded=await load({preserveSelected:true});
+   if(!model.open||!current(loadGeneration,context))return false;
+   publish({savedKeyAvailable:validTornKey(savedKey()),
+    apiKeyMessage:remembered?'API key saved on this device. '+(loaded?'Loan details refreshed. Continue with your trade confirmation when ready.':'Refresh the loan details to continue.' ):'',
+    apiKeyError:remembered?'':'The key was verified for this page, but this device could not save it. '+redactedMessage({message:transport.notice?.()||'Open Connections and sign in again to remember it.'},[key,previousKey,savedKey()])});
+   // Saving a key refreshes bank state only; it never retries a trade step.
+   return true;
+  }catch(error){
+   if(stillCurrent())publish({apiKeyError:redactedMessage(error,[key,previousKey,savedKey()]),apiKeyMessage:''});
+   return false;
+  }finally{
+   key='';previousKey='';writeInFlight=false;
+   if(!disposed)publish({apiKeySaving:false,savedKeyAvailable:validTornKey(savedKey())});
+  }
  }
  function beginReview(action){
   if(disposed||writeInFlight||model.loading||!model.open)return false;
@@ -400,7 +432,7 @@ export function createTradeLoanDetailsController({transport,readContext,navigate
   async setOpen(open){
    if(!open)cancelCreated();
    if(disposed||model.open===open)return;
-   epoch++;publish({open,loading:false,error:'',data:null,selectedLoanId:'',manual:false,...resetReview()});
+   epoch++;publish({open,loading:false,error:'',data:null,selectedLoanId:'',manual:false,apiKeyError:'',apiKeyMessage:'',...resetReview()});
    if(open)return load();
   },
   refresh(){if(!disposed&&!writeInFlight&&model.open){cancelCreated();return load();}},
@@ -410,6 +442,7 @@ export function createTradeLoanDetailsController({transport,readContext,navigate
   beginReview,
   cancelReview(){if(!disposed&&!writeInFlight){cancelCreated();publish({...resetReview()});}},
   submitReview,
+  saveApiKey,
   contextChanged(){
    if(disposed)return;
    const context=readContext();if(contextKey(context)===contextKey(model.context))return tryCreatedTrade();
@@ -419,7 +452,7 @@ export function createTradeLoanDetailsController({transport,readContext,navigate
      openingCreated=null;pendingCreated=detail;
     }else cancelCreated();
    }
-   epoch++;publish({context,loading:false,error:'',data:null,selectedLoanId:'',manual:false,...resetReview()});
+   epoch++;publish({context,loading:false,error:'',data:null,selectedLoanId:'',manual:false,apiKeyError:'',apiKeyMessage:'',...resetReview()});
    if(pendingCreated){const opened=tryCreatedTrade();if(pendingCreated||openingCreated)return opened;}
    if(model.open&&context.page)return load();
   },
