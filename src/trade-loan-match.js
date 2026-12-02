@@ -4,7 +4,7 @@ import {validTornKey} from './api-key.js';
 import {hasPIStatus} from '../lib/pi-collateral.js';
 import {tradeRecipients,tradeStartUrl} from '../lib/collateral-trade.js';
 import {tradeReplacementEligibility} from '../lib/trade-replacement.js';
-import {hasAcceptedLoanTerms} from '../lib/loan-terms.js';
+import {hasAcceptedLoanTerms,manualLendingHold} from '../lib/loan-terms.js';
 
 const hosts=new Set(['torn.com','www.torn.com']);
 const nativeId=value=>typeof value==='string'&&/^[1-9]\d{0,15}$/.test(value)?value:null;
@@ -124,13 +124,13 @@ export function loanTradeActions(data,loan){
  const pending=approved&&attemptReady;
  const manual=flow?.verificationMode==='manual',stage=manual?flow.stage||'':'';
  const terms=pending&&hasAcceptedLoanTerms(loan);
- const lending=state.bankOnline===true&&!(state.borrowers?.[loan?.borrowerId]?.flags||[]).some(flag=>!flag.lifted);
- const alreadyReserved=receiver&&flow?.reservedBy===userId&&loan.start<=state.testDate;
- const canConfirmFunds=alreadyReserved||lending&&loan?.start===state.testDate;
+ const staffFundsStep=terms&&receiver&&manual&&stage==='collateral_placed'&&String(flow.collateralPlaced?.by)===String(loan.borrowerId);
+ const fundsBlockedReason=staffFundsStep?manualLendingHold(state,loan,state.testDate,flow.reservedBy===userId):'';
  const replacement=accessible?tradeReplacementEligibility(state,loan,userId):{};
  return {
   'collateral-placed':!!(placementReady&&approved&&borrower&&(!stage||!hasAcceptedLoanTerms(loan)||manualRestartCheck(data,loan))),
-  'funds-added':!!(terms&&receiver&&manual&&stage==='collateral_placed'&&String(flow.collateralPlaced?.by)===String(loan.borrowerId)&&canConfirmFunds),
+  'funds-added':!!staffFundsStep&&!fundsBlockedReason,
+  fundsBlockedReason,
   complete:!!(terms&&receiver&&manual&&stage==='funds_added'&&flow.fundsAdded?.by===userId&&flow.reservedBy===userId),
   refresh:!!(pending&&participant&&nativeId(linkedNativeId(loan))),
   awaitingLink:!!(approved&&participant&&intent&&['prepared','claimed'].includes(intent.status)&&!linkedNativeId(loan)&&!flow&&!intent.cancellationRequired&&!intent.reportedAfterFunding&&!intent.fundsReturnReconciled),
