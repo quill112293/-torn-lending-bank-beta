@@ -86,6 +86,24 @@ test('only the borrower confirms collateral and only receiving staff confirms fu
  assert.match(waiting,/Waiting for staff/);assert.doesNotMatch(waiting,/Ready to accept in Torn|Funds confirmed[.;]/);
 });
 
+test('the receiving lender sees the funds button after midnight and a specific reason for funding holds',()=>{
+ const m=model({stage:'collateral_placed'});
+ m.data.state.testDate='2026-11-17';
+ const enabled=button(render(m),names[1]);
+ assert.ok(enabled);assert.doesNotMatch(enabled,/disabled/);
+ for(const [change,reason] of [
+  [state=>{state.bankOnline=false;},/bank is offline/i],
+  [state=>{state.borrowers[BORROWER].flags=[{reason:'Hold'}];},/lending restriction/i],
+  [state=>{state.testDate='2026-11-15';},/2026-11-16 UTC/],
+  [state=>{state.fundingRequests[0].start='invalid';},/date/i]
+ ]){
+  const held=structuredClone(m);change(held.data.state);
+  const html=render(held);
+  assert.match(button(html,names[1])||'',/disabled/);
+  assert.match(html,reason);
+ }
+});
+
 test('unrelated or disabled staff cannot confirm funds and foreign borrowers cannot see the loan',()=>{
  const other=render(model({stage:'collateral_placed',role:'staff',userId:OTHER}));assert.equal(button(other,names[1]),undefined);assert.match(other,/14 × Xanax/);
  const m=model({stage:'collateral_placed'});m.data.state.staff[0].disabled=true;assert.equal(button(render(m),names[1]),undefined);

@@ -126,7 +126,34 @@ test('reserved existing funds can be reconfirmed after midnight or a hold withou
  const read=await step(second.state,borrower,'refresh');assert.equal(read.tradeCheck.ready,false);assert.match(read.tradeCheck.reason,/offline/);
  const final=await step(second.state,owner,'complete'),loan=fundingRecord(final.state);
  assert.equal(loan.status,'active');assert.equal(loan.start,TB.today());assert.equal(loan.maturity,TB.addDays(originalMaturity,1));
- const fresh=await placed(approved({start:previous}));await assert.rejects(step(fresh,owner,'funds-added',staffValues),/start day/);
+});
+
+test('the receiving lender can first confirm $100m on the same trade after UTC midnight',async()=>{
+ const today=TB.today(),yesterday=TB.addDays(today,-1);
+ const beforeMidnight=Date.parse(yesterday+'T23:58:00Z'),afterMidnight=Date.parse(today+'T00:02:00Z');
+ const pending=await placed(approved({start:yesterday,now:beforeMidnight}),beforeMidnight);
+ const loan=fundingRecord(pending),placement=structuredClone(loan.tradeFlow.collateralPlaced);
+ const originalMaturity=loan.maturity;
+ assert.equal(loan.tradeFlow.reservedBy,null);
+ for(const [alter,reason] of [
+  [s=>{s.bankOnline=false;},/offline/i],
+  [s=>{s.borrowers[borrower].flags.push({reason:'Funding hold'});},/restriction/i],
+ ]){
+  const blocked=TB.clone(pending);alter(blocked);
+  await assert.rejects(step(blocked,owner,'funds-added',staffValues,afterMidnight),reason);
+ }
+ await assert.rejects(step(pending,owner,'funds-added',{...staffValues,fundsAmount:99e6},afterMidnight),/exact approved loan amount/);
+ const confirmed=await step(pending,owner,'funds-added',staffValues,afterMidnight);
+ assert.equal(confirmed.tradeCheck.ready,true);
+ assert.deepEqual(fundingRecord(confirmed.state).tradeFlow.collateralPlaced,placement);
+ assert.equal(confirmed.state.loans.length,0);
+ assert.equal((await step(confirmed.state,owner,'funds-added',staffValues,afterMidnight)).changed,false);
+ const finished=await step(confirmed.state,owner,'complete',{},afterMidnight+1000);
+ assert.equal(finished.state.loans[0].start,today);
+ assert.equal(finished.state.loans[0].maturity,TB.addDays(originalMaturity,1));
+ assert.equal(finished.state.ledger.filter(entry=>entry.type==='disbursement').length,1);
+ const future=await placed(approved({start:TB.addDays(today,1)}));
+ await assert.rejects(step(future,owner,'funds-added',staffValues),/start/i);
 });
 
 test('reset requires explicit staff reconciliation and does not release commitments on rejected requests',async()=>{

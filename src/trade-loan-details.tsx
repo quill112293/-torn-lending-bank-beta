@@ -88,7 +88,7 @@ function TradeProgress({data,loan,tradeCheck,requiresTermsAcceptance=false}){
 }
 
 export function TradeLoanDetails({model,onOpen=()=>{},onRefresh=()=>{},onLinkExisting=()=>{},onSelect=()=>{},onBeginReview=()=>{},onCancelReview=()=>{},onSubmitReview=()=>{},onSaveApiKey=async()=>false}){
- const reviewFeedback=useRef(null);
+ const reviewFeedback=useRef(null),fundsHoldId=useId();
  useEffect(()=>{if(!model.reviewError)return;const node=reviewFeedback.current;node?.focus({preventScroll:true});node?.scrollIntoView?.({block:'nearest',inline:'nearest'});},[model.reviewError]);
  const loans=tradeDetailLoans(model.data),loan=loans.find(record=>record.id===model.selectedLoanId);
  const notice=tradeLoanSelectionNotice(loan,loans,model.context);
@@ -177,7 +177,12 @@ export function TradeLoanDetails({model,onOpen=()=>{},onRefresh=()=>{},onLinkExi
       </>:<p>The borrower can link the existing Torn trade from their Loan details menu. Check again here once they have linked it.</p>}
       <button type='button' className='secondary' disabled={saving} onClick={onRefresh}>Check trade link</button>
      </section>}
-     {!review&&<div className='actions'>{primaryActions.filter(action=>eligible[action]).map(action=><button type='button' key={action} className='primary' disabled={saving} onClick={()=>onBeginReview(action)}>{tradeFlowLabels[action]}</button>)}</div>}
+     {!review&&eligible.fundsBlockedReason&&<p id={fundsHoldId} role='status' className='notice amber'>{eligible.fundsBlockedReason}</p>}
+     {!review&&<div className='actions'>{primaryActions.map(action=>{
+      const held=action==='funds-added'&&!!eligible.fundsBlockedReason;
+      if(!eligible[action]&&!held)return null;
+      return <button type='button' key={action} className='primary' disabled={saving||held} aria-describedby={held?fundsHoldId:undefined} onClick={()=>onBeginReview(action)}>{tradeFlowLabels[action]}</button>;
+     })}</div>}
      {eligible.complete&&!completion&&<p className='micro'>After both sides complete the trade in Torn, staff selects Confirm full transfer to close the ticket and activate the loan.</p>}
      {!review&&<div className='actions'>{['refresh','reset'].filter(action=>eligible[action]).map(action=><button type='button' key={action} className='secondary' disabled={saving} onClick={()=>onBeginReview(action)}>{tradeFlowLabels[action]}</button>)}</div>}
      {review&&(tradeReplacementLabels[review.action]?<TradeReplacementForm key={loan.id+':'+loan.collateralTrade?.intentId+':'+review.action} action={review.action} state={model.data.state} loan={loan} keyRole={String(loan.borrowerId)===String(model.data.user.id)?'Borrower':'Lender'} savedKeyAvailable={!!model.savedKeyAvailable} saving={saving} blockedReason={review.action==='replace-expired'&&!replacement.canReplace?replacement.reason:''} onSubmit={onSubmitReview} onCancel={onCancelReview}/>:<TradeFlowForm canApproveShortfall={model.data.role==='owner'} linkOnPlacement={!!review.linkOnPlacement} requiresTermsAcceptance={!!review.requiresTermsAcceptance} key={loan.id+':'+review.action} action={review.action} loan={loan} application={application} piAllowed={eligible.piAllowed} saving={saving} onSubmit={onSubmitReview} onCancel={onCancelReview}/>)}
