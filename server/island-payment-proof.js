@@ -1,5 +1,6 @@
+import {islandReceiptUsed} from '../lib/island-payment-references.js';
 import TB from '../lib/engine.js';
-import {islandPaymentContext, matchFirstRental, validateDownTrade} from '../lib/island-payments.js';
+import {islandPaymentContext, matchIslandRental, validateDownTrade} from '../lib/island-payments.js';
 import {classifyTrade} from '../lib/trades.js';
 import {role} from '../lib/operations.js';
 
@@ -20,12 +21,12 @@ export async function getIslandPaymentProof(server, state, actor, input) {
   const logs = [];
   let cursor;
   for (let page=0; page<3; page++) {
-    const query = new URLSearchParams({log:'5937',from:String(from),limit:'100'});
+    const query = new URLSearchParams({log:context.period?'5937,5943':'5937',from:String(from),limit:'100'});
     if (cursor) query.set('nanostamp',cursor);
     const {log,_metadata} = await server.torn(input.key,'user/log?'+query);
     TB.need(Array.isArray(log),'Torn did not return usable owner rental logs. Use owner review if needed.');
     logs.push(...log);
-    if (!_metadata?.links?.prev && log.length < 100) return matchFirstRental(logs,context,Date.now());
+    if (!_metadata?.links?.prev && log.length < 100) return matchIslandRental(logs,context,Date.now(),reference=>islandReceiptUsed(state,reference));
     const nextCursor = String(_metadata?.nanostamp||'');
     TB.need(/^\d{1,25}$/.test(nextCursor) && nextCursor!==cursor,'The rental log could not be checked completely. Use owner review.');
     cursor = nextCursor;

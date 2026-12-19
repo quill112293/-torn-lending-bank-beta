@@ -70,7 +70,7 @@ export default function Islands({state,role,act,busy,verify,demo}){
  return <div className="stack" style={{overflowWrap:'anywhere'}}>
  <section className="card"><h1>{islandNotice.title}</h1>
  <p>{islandNotice.text}</p>
- <p className="muted">The beta can verify the down payment and first rental after signing.</p>
+ <p className="muted">Verify initial payments and renewals from your agreement.</p>
  <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>{nav.map(t=><button key={t} className={page===t?'primary':'secondary'} aria-pressed={t===page} onClick={()=>go(t)}>{t}{t==='Review'?' ('+db.proposals.filter(p=>p.status==='pending').length+')':''}</button>)}</div></section>
  {page==='Inventory'&&db.inventory&&<>
  <section className="card stack"><h2>{customer?'Available islands':'Island inventory'} · {db.inventory.length}</h2>

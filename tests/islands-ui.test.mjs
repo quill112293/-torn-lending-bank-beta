@@ -63,7 +63,9 @@ test('Private Islands navigation and owner registration work through the bank cl
  }finally{if(root)await act(async()=>root.unmount());close();}
 });
 
-test('customer opens a listing, submits a payment plan, acknowledges the notice and signs',async()=>{
+test('customer signs and can request catch-up from the agreement after a missed renewal',async t=>{
+ const start=Date.UTC(2026,11,19,20);
+ t.mock.timers.enable({apis:['Date'],now:start});
  const {close}=setupDom();let root;
  try {
   let state=TB.seed(TB.newState());
@@ -91,5 +93,19 @@ test('customer opens a listing, submits a payment plan, acknowledges the notice 
   await click(button('Sign rent-to-own agreement'));
   assert.equal(state.islands.contracts.length,1);
   assert.match(document.querySelector('main').textContent,/Awaiting first verified payment/);
+  const completedAt=new Date(start).toISOString();
+  state=applyAction(state,owner,'islands',{op:'verifyInitialPayment',id:'248',kind:'down'},TB.today(),{islandPayment:{
+    reference:'torn-api-trade:500',tradeId:'500',amount:84739000,completedAt,source:'Torn API trade'
+  }});
+  state=applyAction(state,owner,'islands',{op:'recordRentalManually',id:'248',kind:'firstRental',checked:true,amount:100e6,
+    days:100,reference:'FIRST-248',completedAt:completedAt.slice(0,19),evidence:'Confirmed receipt in Torn'});
+  t.mock.timers.setTime(start+101*86400000);
+  await act(async()=>{root.unmount();});
+  await act(async()=>{root=mount(document.getElementById('root'),{transport,bankOrigin:'https://bank.example',keyRole:'Borrower',active:false,native:false});});
+  await click(document.querySelector('[data-bank-tab="Private Islands"]'));
+  assert.match(document.querySelector('main').textContent,/Renewal · Grace period/);
+  await click(button('Request catch-up offer'));
+  assert.equal(state.islands.contracts[0].catchUpRequests[0].status,'pending');
+  assert.match(document.querySelector('main').textContent,/Catch-up request awaiting owner approval/);
  }finally{if(root)await act(async()=>root.unmount());close();}
 });

@@ -53,7 +53,7 @@ test('loading legacy approved records moves them into Applications without losin
  assert.equal(stale.status,409);assert.deepEqual(persisted(env),after);
 });
 
-test('the Worker signs, verifies and credits the $50M for 50 days agreement exactly once',async t=>{
+test('the Worker credits the first and second $50M rentals once and advances the renewal date once',async t=>{
  const env=await fixture();
  const sqlite=env.DB.sqlite,session='b'.repeat(64),stamp=new Date().toISOString();
  sqlite.prepare('INSERT INTO allowed_members(torn_id,created_at,created_by) VALUES(?,?,?)').run(borrower,stamp,owner);
@@ -90,7 +90,7 @@ test('the Worker signs, verifies and credits the $50M for 50 days agreement exac
  const trade={id:87001, description:app.id, completed_at:postedAt, user:{id:Number(owner)}, trader:{id:Number(borrower)},
    items:[{type:'Money',details:{amount:84739000},user_id:Number(borrower)}]};
  const log={id:'rental-receipt-01',timestamp:postedAt,details:{id:5937},data:{property_id:248,user_id:Number(borrower),rent:50000000,days:50}};
- let wrongAmount=true,wrongRental=true,calls=0;
+ let wrongAmount=true,wrongRental=true,calls=0,renewalLogs=null;
  t.mock.method(globalThis,'fetch',async(url,options)=>{
    calls++;
    assert.equal(url.hostname,'api.torn.com');
@@ -102,8 +102,8 @@ test('the Worker signs, verifies and credits the $50M for 50 days agreement exac
      return Response.json({trade:{...trade,items:[{...item,details:{amount:wrongAmount?1:item.details.amount}}]}});
    }
    assert.equal(url.pathname,'/v2/user/log');
-   assert.equal(url.searchParams.get('log'),'5937');
-   return Response.json({log:[{...log,data:{...log.data,days:wrongRental?49:50}}],_metadata:{}});
+   assert.equal(url.searchParams.get('log'),renewalLogs?'5937,5943':'5937');
+   return Response.json({log:renewalLogs??[{...log,data:{...log.data,days:wrongRental?49:50}}],_metadata:{}});
  });
  const down={op:'verifyInitialPayment',id:property.id,kind:'down',tradeId:'80001',key};
  const rental={op:'verifyInitialPayment',id:property.id,kind:'firstRental',key};
@@ -151,4 +151,39 @@ test('the Worker signs, verifies and credits the $50M for 50 days agreement exac
  assert.equal(loanSync.status,200,loanSync.data.error);
  assert.match(loanSync.data.results[0].result,/already credited to private island/i);
  assert.deepEqual(persisted(env).pendingPayments,[]);
+ // An early 5943 extension starts at the existing lease end.
+ const firstDue=verified.nextDueAt, accepted=Date.parse(firstDue)-2*86400000;
+ t.mock.timers.enable({apis:['Date'],now:accepted+1000});
+ const verifyRenewal={...rental,kind:'renewal',period:firstDue};
+ const before=structuredClone(persisted(env));
+ renewalLogs=[log];
+ const reused=await change(verifyRenewal,before.revision,'pi-reuse-first-rental');
+ assert.equal(reused.status,400);assert.match(reused.data.error,/No rental log matched/);
+ assert.deepEqual(persisted(env),before);
+ // Also reject the original ID if Torn returns the same receipt with a changed timestamp.
+ renewalLogs=[{...log,timestamp:accepted/1000,details:{id:5943}}];
+ const reusedWithNewDate=await change(verifyRenewal,before.revision,'pi-reuse-first-rental-new-date');
+ assert.equal(reusedWithNewDate.status,400);
+ assert.deepEqual(persisted(env),before);
+ const log2={...log,id:'rental-receipt-02',timestamp:accepted/1000,details:{id:5943}};
+ renewalLogs=[log,log2];
+ const second=await change(verifyRenewal,before.revision,'pi-second-rental');
+ assert.equal(second.status,200,second.data.error);
+ const after=persisted(env),account=after.islands.contracts[0],secondDue=account.nextDueAt;
+ assert.equal(account.terms.regular,100000000);
+ assert.equal(account.terms.price-account.terms.down-account.terms.regular,1510041000);
+ assert.equal(Date.parse(secondDue)-Date.parse(firstDue),50*86400000);
+ assert.equal(account.payments[2].period,firstDue);
+ assert.equal(account.payments[2].reference,'torn-owner-rental:rental-receipt-02');
+ const previousChecks=calls;
+ const retrySecond=await change(verifyRenewal,after.revision,'pi-second-rental-retry');
+ assert.equal(retrySecond.status,200,retrySecond.data.error);
+ assert.equal(calls,previousChecks);
+ assert.deepEqual(persisted(env).islands.contracts[0],account);
+ const staleSecond=await change(verifyRenewal,before.revision,'pi-second-rental-stale');
+ assert.equal(staleSecond.status,409);
+ const replayOnNext=await change({...verifyRenewal,period:secondDue},retrySecond.data.state.revision,'pi-second-rental-next');
+ assert.equal(replayOnNext.status,400);
+ assert.deepEqual(persisted(env).islands.contracts[0],account);
+
 });

@@ -1,4 +1,4 @@
-# Private Islands in beta.103
+# Private Islands in beta.104
 
 The beta Worker and client use the existing bank endpoint and revision checks. Beta.102 adds customer applications and signing without a separate database migration.
 
@@ -25,4 +25,11 @@ The beta Worker and client use the existing bank endpoint and revision checks. B
 3. The owner can check their rental log in the app using a Full-access Torn key. The one-time field sends the key just for that check. A unique log entry must match the island, customer, amount, duration and payment window. If evidence is insufficient, manually verify the Torn receipt and record its reference, completion time, amount, duration and review notes.
 4. The first rental posts once and sets the next due time from the verified start time and duration. It also records permanent VIP-PI lending eligibility. The down payment and first rental use the island agreement's payment history. They do not increase lending cash.
 
-Renewal collection, catch-up offers, dispute execution and collateral allocation are later stages.
+## Renewals and catch-up offers
+
+- Verify the current renewal in the agreement. The Torn owner log check accepts initial rents and extensions for a renewal. A receipt must match the current period, and a used receipt cannot be applied again. Early extensions add time from the current due date. Later rentals use the verified acceptance time.
+- After the due date, customers enter a seven-day grace period and may request their usual rental, another duration or a custom arrangement. The owner can approve only after the offer is available in Torn, or they can decline with a reason. The offer uses the configured acceptance window and the remaining payment deadline unless the owner extends it.
+- A timely acceptance reported for review remains protected while the evidence is checked. A qualifying pending catch-up request protects the deadline once per period. If declined after the deadline, the configured review grace applies. Expirations count toward the limit and the owner may allow another request. Billing penalties and cancellations require owner review.
+- Signed grandfathered imports retain their original terms and opening payment history. The automated renewal flow applies to agreements activated by verified first payments.
+
+Dispute execution, additional-payoff methods and collateral allocation are later stages.

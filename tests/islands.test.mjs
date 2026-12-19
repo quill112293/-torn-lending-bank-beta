@@ -200,3 +200,77 @@ test('owner rental fallback matches the signed terms, records provenance and pre
  assert.deepEqual(active.islands.contracts[0],old.islands.contracts[0]);
  assert.deepEqual(run(active,entry).islands,active.islands);
 });
+
+test('renewal grace, owner-only catch-up approval, late verification and offer expiry follow one payment period',t=>{
+ const instant=Date.UTC(2026,11,19,18);
+ t.mock.timers.enable({apis:['Date'],now:instant});
+ let s=run(listed(),{op:'settings',settings:{...islandDefaults,down:0}});
+ s=run(s,{...application,deposit:0,down:0},one);
+ const app=get(s,one).applications[0];
+ s=run(s,{op:'sign',id:app.id,noticeVersion:1,acknowledge:true},one);
+ const proof={op:'recordRentalManually',kind:'firstRental',id:'123',completedAt:new Date(instant).toISOString().slice(0,19),
+   amount:50e6,days:50,reference:'Rental-01',checked:true,evidence:'Owner confirmed Torn receipt'};
+ s=run(s,proof);
+ const period=s.islands.contracts[0].nextDueAt,due=Date.parse(period),day=86400000,hour=3600000;
+ t.mock.timers.setTime(due+day);
+ assert.equal(get(s,one).contracts[0].renewal.status,'Grace period');
+ const request={op:'requestCatchUp',id:'123',period,option:'different',days:30};
+ s=run(s,request,one);
+ assert.throws(()=>run(s,request,one),/open request/);
+ const pending=get(s,one).contracts[0].renewal.pending;
+ assert.equal(pending.amount,30000000);
+ t.mock.timers.setTime(due+8*day);
+ assert.equal(get(s,one).contracts[0].renewal.status,'Awaiting owner review');
+ const approve={op:'decideCatchUp',id:'123',period,requestId:pending.id,decision:'approved',amount:30e6,days:30,
+   reason:'Approved the catch-up offer',available:true};
+ assert.throws(()=>run(s,approve,staff),/permissions/);
+ assert.throws(()=>run(s,approve),/later payment deadline/);
+ const rejected=run(s,{...approve,decision:'declined',reason:'Need another arrangement'});
+ assert.equal(get(rejected,one).contracts[0].renewal.deadline,new Date(due+14*day).toISOString());
+ const extended=new Date(due+10*day).toISOString().slice(0,19);
+ s=run(s,{...approve,extendUntil:extended});
+ const offer=get(s,one).contracts[0].renewal.offered;
+ assert.equal(offer.acceptBy,new Date(due+9*day).toISOString());
+ const acceptedAt=new Date(due+8*day+hour).toISOString().slice(0,19);
+ t.mock.timers.setTime(due+11*day);
+ assert.equal(get(s,one).contracts[0].renewal.expiredCount,1);
+ s=run(s,{op:'reportPayment',kind:'renewal',id:'123',period,acceptedAt,evidence:'Accepted Torn offer on time'},one);
+ assert.equal(get(s,one).contracts[0].renewal.expiredCount,0);
+ assert.equal(get(s,one).contracts[0].renewal.status,'Awaiting owner review');
+ const renewalProof={...proof,kind:'renewal',period,reference:'Rental-02',completedAt:acceptedAt,amount:30e6,days:30};
+ assert.throws(()=>run(s,{...renewalProof,reference:'Rental-01'}),/already credited/);
+ s=run(s,renewalProof);
+ const contract=s.islands.contracts[0];
+ assert.equal(contract.terms.regular,80000000);
+ assert.equal(contract.catchUpRequests[0].status,'accepted');
+ assert.equal(contract.paymentReports[0].status,'verified');
+ assert.equal(contract.nextDueAt,new Date(due+38*day+hour).toISOString());
+ assert.deepEqual(run(s,renewalProof).islands,s.islands);
+});
+
+test('the second expired catch-up offer suspends requests until the owner allows one more',t=>{
+ const now=Date.UTC(2026,11,19,18),hour=3600000,day=24*hour;
+ t.mock.timers.enable({apis:['Date'],now});
+ let s=run(listed(),{op:'settings',settings:{...islandDefaults,down:0}});
+ s=run(s,{...application,deposit:0,down:0},one);
+ s=run(s,{op:'sign',id:get(s,one).applications[0].id,noticeVersion:1,acknowledge:true},one);
+ s=run(s,{op:'recordRentalManually',kind:'firstRental',id:'123',completedAt:new Date(now).toISOString().slice(0,19),
+   amount:50e6,days:50,reference:'first',checked:true,evidence:'Owner confirmed Torn receipt'});
+ const period=s.islands.contracts[0].nextDueAt,due=Date.parse(period);
+ const request={op:'requestCatchUp',id:'123',period,option:'repeat'};
+ for(const age of [day,3*day]){
+   t.mock.timers.setTime(due+age);
+   s=run(s,request,one);
+   const requestId=get(s,one).contracts[0].renewal.pending.id;
+   s=run(s,{op:'decideCatchUp',id:'123',period,requestId,decision:'approved',amount:50e6,
+     days:50,reason:'Offer posted in Torn',available:true});
+ }
+ t.mock.timers.setTime(due+5*day);
+ const closed=get(s,one).contracts[0].renewal;
+ assert.equal(closed.expiredCount,2);
+ assert.equal(closed.canRequest,false);
+ assert.throws(()=>run(s,request,one),/owner review/);
+ s=run(s,{op:'reopenCatchUp',id:'123',period});
+ assert.equal(get(s,one).contracts[0].renewal.canRequest,true);
+ assert.equal(s.islands.contracts[0].nextDueAt,period);
+});
