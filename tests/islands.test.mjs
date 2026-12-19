@@ -1,0 +1,91 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import TB from '../lib/engine.js';
+import {quoteIsland,islandDefaults} from '../lib/islands.js';
+import {applyAction,project} from '../lib/operations.js';
+
+const owner='3542697',staff='9000102',one='9000001',two='9000002';
+const fresh=()=>TB.seed(TB.newState());
+const run=(s,p,actor=owner)=>applyAction(s,actor,'islands',p);
+const get=(s,id)=>project(s,id).state.islands;
+const listing={op:'register',id:'123',name:'North Cove',owned:true,cost:1678000000};
+const terms={op:'import',id:'123',customer:one,reference:'Original-123',price:1694780000,down:84739000,
+  regular:500000000,extra:0,pledged:84739000,pledgeRef:'Loan A',start:'2026-09-08',due:'2027-03-27',
+  installment:100000000,days:100,refund:50,basis:'all',original:'Private loan setoff first',confirm:true};
+const grant={op:'access',staff,enabled:true,defaults:[],customers:{[one]:['payments']}};
+const imported=()=>run(run(fresh(),listing),terms);
+test('islands do not require migrating old bank data, change lending rules or expose private listings',()=>{
+ const s=fresh(),n=run(s,listing);
+ assert.equal(s.islands,undefined);
+ assert.deepEqual(n.rules,s.rules);
+ assert.deepEqual(n.ledger,s.ledger);
+ assert.equal(get(n,staff),undefined);
+ assert.deepEqual(get(n,one).inventory,[]);
+ assert.deepEqual(quoteIsland(listing.cost,islandDefaults),{price:1694780000,deposit:84739000});
+ const pub=run(n,{op:'listing',id:'123',status:'listed'});
+ assert.deepEqual(get(pub,one).inventory,[{id:'123',name:'North Cove',price:1694780000,deposit:84739000}]);
+ assert.throws(()=>run(pub,terms));
+ assert.throws(()=>run(n,{...listing,id:'00123'}));
+ assert.throws(()=>run(n,{...listing,id:'124',owned:false}));
+});
+test('original terms, payments and pledge stay locked across pricing changes',()=>{
+ const s=imported(),n=run(s,{op:'settings',settings:{...islandDefaults,markup:'3.5',down:'10'}});
+ assert.deepEqual(s.islands.contracts,n.islands.contracts);
+ assert.equal(get(n,owner).contracts[0].terms.pledged,84739000);
+ assert.equal(get(n,one).contracts[0].terms.price,1694780000);
+ assert.equal(get(n,one).contracts[0].terms.pledgeRef,undefined);
+ assert.equal(get(n,one).contracts[0].terms.original,undefined);
+ assert.equal(get(n,two).contracts.length,0);
+ assert.throws(()=>run(n,terms));
+ assert.throws(()=>run(n,{op:'listing',id:'123',status:'listed'}));
+ assert.throws(()=>run(n,{op:'settings',settings:{...islandDefaults,markup:-1}}));
+ assert.throws(()=>applyAction(n,owner,'resetBank',{confirm:'1234'}));
+});
+test('invalid imports cannot create balances or duplicate a reference',()=>{
+ const s=run(fresh(),listing);
+ for(const change of [{confirm:false},{price:1},{start:'2026-02-30'},{regular:-1},{pledgeRef:''},{customer:'not-a-user'},{days:0},{extra:1.1}]){
+  assert.throws(()=>run(s,{...terms,...change}));
+ }
+ const n=run(imported(),{...listing,id:'456'});
+ assert.throws(()=>run(n,{...terms,id:'456',reference:'original-123'}));
+});
+test('customer access and task permissions are enforced by the server independently',()=>{
+ const s=run(run(imported(),{...listing,id:'456'}),{...terms,id:'456',customer:two,reference:'second'});
+ for(const actor of [staff,one])for(const p of [listing,terms,grant,{op:'settings',settings:islandDefaults},{op:'propose',task:'payments',id:'123',note:'a'}])assert.throws(()=>run(s,p,actor));
+ const n=run(s,grant);
+ assert.deepEqual(get(n,staff).contracts.map(c=>c.id),['123']);
+ assert.equal(get(n,staff).history,undefined);
+ assert.equal(get(n,staff).access,undefined);
+ const all=run(n,{...grant,all:true,defaults:['agreements'],customers:{[one]:[]}});
+ assert.deepEqual(get(all,staff).contracts.map(c=>c.tasks),[[],['agreements']]);
+ assert.throws(()=>run(all,{op:'propose',id:'123',task:'agreements',note:'Change'},staff));
+ assert.throws(()=>run(n,{op:'propose',id:'456',task:'payments',note:'Change'},staff));
+ assert.throws(()=>run(s,{...grant,defaults:['approve']}));
+});
+test('staff recommendations are owner-reviewed once, leave money intact and respect revocation',()=>{
+ const s=run(imported(),grant);
+ const n=run(s,{op:'propose',id:'123',task:'payments',note:'Check amount'},staff);
+ const item=n.islands.proposals[0],p={op:'review',id:item.id,status:'endorsed',note:'Evidence reviewed'};
+ assert.equal(item.by,staff);
+ assert.throws(()=>run(n,p,staff));
+ const reviewed=run(n,p);
+ assert.equal(reviewed.islands.proposals[0].reviewer,owner);
+ assert.deepEqual(reviewed.ledger,s.ledger);
+ assert.deepEqual(reviewed.islands.contracts,s.islands.contracts);
+ assert.equal(get(reviewed,one).proposals,undefined);
+ assert.throws(()=>run(reviewed,p));
+ const revoked=run(n,{...grant,enabled:false});
+ assert.equal(get(revoked,staff),undefined);
+ assert.throws(()=>run(revoked,p));
+ assert.equal(run(revoked,{...p,status:'returned'}).islands.proposals[0].status,'returned');
+});
+test('opening payment history reconciles by category without changing totals or duplicating receipts',()=>{
+ const rows='2026-09-08 | down | 84739000 | D1\n2026-09-09 | regular | 500000000 | R2';
+ const s=run(fresh(),listing);
+ const n=run(s,{...terms,rows});
+ assert.equal(n.islands.contracts[0].terms.regular,500000000);
+ assert.equal(n.islands.contracts[0].terms.rows.length,2);
+ assert.throws(()=>run(s,{...terms,rows:rows.replace('R2','d1')}));
+ assert.throws(()=>run(s,{...terms,rows:rows.replace('regular','extra')}));
+ assert.throws(()=>run(run(n,{...listing,id:'456'}),{...terms,id:'456',reference:'new',rows}));
+});
