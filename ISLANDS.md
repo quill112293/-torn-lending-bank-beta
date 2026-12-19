@@ -1,4 +1,4 @@
-# Private Islands in beta.102
+# Private Islands in beta.103
 
 The beta Worker and client use the existing bank endpoint and revision checks. Beta.102 adds customer applications and signing without a separate database migration.
 
@@ -18,6 +18,11 @@ The beta Worker and client use the existing bank endpoint and revision checks. B
 3. An approval reserves the island for 24 hours for signing. Withdrawal or expiry returns the island to the marketplace. The customer reads the rent-to-own notice, checks the acknowledgment and signs.
 4. The agreement stores the approved price, payment plan, policies and timestamped acknowledgment. Signed agreements enter Awaiting first verified payment.
 
-## Remaining work
+## Verify initial payments
 
-Payment collection and matching, dispute execution, automatic VIP qualification and collateral allocation are later stages. The current lending rules remain the authority for borrowing limits. Beta records share the existing bank state size limit. Test storage growth before adding transaction automation.
+1. Open the signed agreement in **Private Islands → Agreements**. For the down payment, the customer uses a cash-only Torn trade with the exact displayed agreement reference. Verify the completed trade using the owner account's Torn key with access to completed trades. The bank uses Torn's canonical completed trade ID for credit.
+2. Once the down payment is verified, the customer can accept the agreed first rental in Torn. Compare the property, owner, customer, duration and total payment with the agreement. Customers and staff with payment permission can submit evidence to the owner.
+3. The owner can check their rental log in the app using a Full-access Torn key. The one-time field sends the key just for that check. A unique log entry must match the island, customer, amount, duration and payment window. If evidence is insufficient, manually verify the Torn receipt and record its reference, completion time, amount, duration and review notes.
+4. The first rental posts once and sets the next due time from the verified start time and duration. It also records permanent VIP-PI lending eligibility. The down payment and first rental use the island agreement's payment history. They do not increase lending cash.
+
+Renewal collection, catch-up offers, dispute execution and collateral allocation are later stages.

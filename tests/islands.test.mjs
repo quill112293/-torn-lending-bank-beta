@@ -172,3 +172,31 @@ test('term and active-agreement limits route to owner approval while errors leav
  assert.throws(()=>run(s,{...p,installment:application.price},one),/whole number/);
  assert.deepEqual(n.islands.contracts,s.islands.contracts);
 });
+
+test('owner rental fallback matches the signed terms, records provenance and preserves grandfathered records',()=>{
+ const old=imported();
+ let s=run(run(old,{...listing,id:'456'}),{op:'listing',id:'456',status:'listed'});
+ const zeroDown={...islandDefaults,down:0};
+ s=run(s,{op:'settings',settings:zeroDown});
+ s=run(s,{...application,propertyId:'456',deposit:0,down:0},two);
+ const app=get(s,two).applications[0];
+ s=run(s,{op:'sign',id:app.id,noticeVersion:1,acknowledge:true},two);
+ s=run(s,{...grant,customers:{[two]:['payments']}});
+ const report={op:'reportPayment',kind:'firstRental',id:'456',evidence:'Customer provided the rental receipt'};
+ s=run(s,report,staff);
+ assert.throws(()=>run(s,report,two),/already awaiting review/);
+ const postedAt=get(s,two).contracts[0].signature.at.slice(0,19);
+ const entry={op:'recordRentalManually',kind:'firstRental',id:'456',completedAt:postedAt,amount:50e6,days:50,
+   reference:'Rental-123',checked:true,evidence:'Matched renter, property, amount and rental duration'};
+ assert.throws(()=>run(s,entry,staff),/permissions/);
+ assert.throws(()=>run(s,{...entry,amount:49e6}),/differs/);
+ assert.throws(()=>run(s,{...entry,days:49}),/differs/);
+ const active=run(s,entry),agreement=active.islands.contracts[1];
+ assert.equal(agreement.payments[0].reference,'torn-owner-rental:rental-123');
+ assert.equal(agreement.paymentReports[0].status,'verified');
+ assert.equal(agreement.terms.regular,50e6);
+ assert.equal(get(active,two).contracts[0].payments[0].evidence,undefined);
+ assert.equal(get(active,two).contracts[0].paymentReports[0].evidence,undefined);
+ assert.deepEqual(active.islands.contracts[0],old.islands.contracts[0]);
+ assert.deepEqual(run(active,entry).islands,active.islands);
+});

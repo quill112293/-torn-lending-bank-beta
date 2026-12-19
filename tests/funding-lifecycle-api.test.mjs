@@ -5,6 +5,7 @@ import {readFile} from 'node:fs/promises';
 import {handle} from '../dist/worker.mjs';
 import TB from '../lib/engine.js';
 import {applyAction} from '../lib/operations.js';
+import {eligibility} from '../lib/eligibility.js';
 import {digest} from '../server/context.js';
 
 const owner='3542697',borrower='9000001',token='a'.repeat(64);
@@ -52,7 +53,7 @@ test('loading legacy approved records moves them into Applications without losin
  assert.equal(stale.status,409);assert.deepEqual(persisted(env),after);
 });
 
-test('rent-to-own applies and signs through the Worker with revision and retry checks',async()=>{
+test('the Worker signs, verifies and credits the $50M for 50 days agreement exactly once',async t=>{
  const env=await fixture();
  const sqlite=env.DB.sqlite,session='b'.repeat(64),stamp=new Date().toISOString();
  sqlite.prepare('INSERT INTO allowed_members(torn_id,created_at,created_by) VALUES(?,?,?)').run(borrower,stamp,owner);
@@ -84,4 +85,70 @@ test('rent-to-own applies and signs through the Worker with revision and retry c
  assert.equal(final.islands.contracts[0].signature.by,borrower);
  assert.equal(final.islands.contracts[0].terms.down,0);
  assert.deepEqual(final.ledger,[]);
+ const key='MockOwnerKey0001';
+ const postedAt=Math.floor(Date.now()/1000);
+ const trade={id:87001, description:app.id, completed_at:postedAt, user:{id:Number(owner)}, trader:{id:Number(borrower)},
+   items:[{type:'Money',details:{amount:84739000},user_id:Number(borrower)}]};
+ const log={id:'rental-receipt-01',timestamp:postedAt,details:{id:5937},data:{property_id:248,user_id:Number(borrower),rent:50000000,days:50}};
+ let wrongAmount=true,wrongRental=true,calls=0;
+ t.mock.method(globalThis,'fetch',async(url,options)=>{
+   calls++;
+   assert.equal(url.hostname,'api.torn.com');
+   assert.equal(options.headers.Authorization,'ApiKey '+key);
+   if(url.pathname==='/v2/user/basic')return Response.json({profile:{id:Number(owner)}});
+   // Both the native page ID and completed ID are resolved by Torn to the same canonical receipt.
+   if(['/v2/user/80001/trade','/v2/user/87001/trade'].includes(url.pathname)){
+     const item=trade.items[0];
+     return Response.json({trade:{...trade,items:[{...item,details:{amount:wrongAmount?1:item.details.amount}}]}});
+   }
+   assert.equal(url.pathname,'/v2/user/log');
+   assert.equal(url.searchParams.get('log'),'5937');
+   return Response.json({log:[{...log,data:{...log.data,days:wrongRental?49:50}}],_metadata:{}});
+ });
+ const down={op:'verifyInitialPayment',id:property.id,kind:'down',tradeId:'80001',key};
+ const rental={op:'verifyInitialPayment',id:property.id,kind:'firstRental',key};
+ const forged=await change({...rental,proof:log},final.revision,'pi-forged',session);
+ assert.equal(forged.status,400);
+ assert.equal(calls,0);
+ const early=await change(rental,final.revision,'pi-rental-too-soon');
+ assert.equal(early.status,400);assert.match(early.data.error,/down payment first/);
+ const badDown=await change(down,final.revision,'pi-wrong-down');
+ assert.equal(badDown.status,400);assert.match(badDown.data.error,/exact down payment/);
+ wrongAmount=false;
+ const report=await change({op:'reportPayment',id:property.id,kind:'down',evidence:'Torn trade 80001'},
+   final.revision,'pi-reported',session);
+ assert.equal(report.status,200,report.data.error);
+ assert.equal(persisted(env).islands.contracts[0].terms.down,0);
+ const paid=await change(down,report.data.state.revision,'pi-down');
+ assert.equal(paid.status,200,paid.data.error);
+ assert.equal(paid.data.state.islands.contracts[0].payments[0].reference,'torn-api-trade:87001');
+ assert.equal(paid.data.state.islands.contracts[0].paymentReports[0].status,'verified');
+ assert.equal(paid.data.state.borrowers[borrower].piRtoVerifiedAt,undefined);
+ const staleDown=await change({...down,tradeId:'87001'},report.data.state.revision,'pi-stale-down-alias');
+ assert.equal(staleDown.status,409);
+ const alias=await change({...down,tradeId:'87001'},paid.data.state.revision,'pi-down-alias');
+ assert.equal(alias.status,200,alias.data.error);
+ assert.equal(alias.data.state.islands.contracts[0].payments.length,1);
+ const mismatch=await change(rental,alias.data.state.revision,'pi-not-50-days');
+ assert.equal(mismatch.status,400);assert.match(mismatch.data.error,/No rental log matched/);
+ assert.equal(persisted(env).islands.contracts[0].terms.regular,0);
+ wrongRental=false;
+ const rented=await change(rental,alias.data.state.revision,'pi-first-rental');
+ assert.equal(rented.status,200,rented.data.error);
+ const checks=calls;
+ const retry=await change(rental,rented.data.state.revision,'pi-first-rental-duplicate');
+ assert.equal(retry.status,200,retry.data.error);
+ assert.equal(calls,checks);
+ const persistedState=persisted(env),verified=persistedState.islands.contracts[0];
+ assert.deepEqual(verified.payments.map(payment=>payment.amount),[84739000,50000000]);
+ assert.equal(verified.terms.price-verified.terms.down-verified.terms.regular,1560041000);
+ assert.equal(verified.status,'active');
+ assert.equal(Date.parse(verified.nextDueAt)-Date.parse(verified.startedAt),50*86400000);
+ assert.equal(eligibility(persistedState,borrower,'external').assignedTier,4);
+ assert.deepEqual(persistedState.ledger,[]);
+ assert.ok(!JSON.stringify(persistedState).includes(key));
+ const loanSync=await call(env,'trades',{key,tradeId:'87001'});
+ assert.equal(loanSync.status,200,loanSync.data.error);
+ assert.match(loanSync.data.results[0].result,/already credited to private island/i);
+ assert.deepEqual(persisted(env).pendingPayments,[]);
 });

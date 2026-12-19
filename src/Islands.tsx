@@ -1,5 +1,6 @@
 import React,{useState} from 'react';
-import IslandApplications,{IslandApplicationForm,PaymentPreview} from './IslandApplications';
+import IslandApplications,{IslandApplicationForm} from './IslandApplications';
+import IslandPayments from './IslandPayments';
 import {islandNotice,islandTasks,quoteIsland} from '../lib/islands.js';
 
 const cash=n=>'$'+n.toLocaleString('en-US');
@@ -53,12 +54,12 @@ function Import({members,db,send,busy}){
  <label><input style={{width:'auto'}} type="checkbox" required name="confirm"/> I checked the customer, terms and opening totals against the original agreement.</label>
  <Save busy={busy}>Save grandfathered agreement</Save></form>
 }
-export default function Islands({state,role,act,busy}){
+export default function Islands({state,role,act,busy,verify,demo}){
  const db=state.islands,owner=role==='owner',customer=role==='borrower';
  const [page,go]=useState(owner?'Inventory':'Agreements'),[cost,price]=useState('1678000000'),[selected,select]=useState('');
  const members=Object.entries(state.borrowers).map(([id,b]:any)=>[id,(b.name||b.profile?.name||'Customer')+' ['+id+']']);
  async function send(payload){
-   if(!await act('islands',payload,'Island record saved.'))return false;
+   if(!await act('islands',payload,payload.op==='reportPayment'?'Payment reported for owner review.':'Island record saved.'))return false;
    if(payload.op==='import'||payload.op==='sign')go('Agreements');
    if(payload.op==='apply'){select('');go('Applications');}
    return true;
@@ -69,7 +70,7 @@ export default function Islands({state,role,act,busy}){
  return <div className="stack" style={{overflowWrap:'anywhere'}}>
  <section className="card"><h1>{islandNotice.title}</h1>
  <p>{islandNotice.text}</p>
- <p className="muted">This beta accepts applications and signatures. Payment collection and verification are still pending.</p>
+ <p className="muted">The beta can verify the down payment and first rental after signing.</p>
  <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>{nav.map(t=><button key={t} className={page===t?'primary':'secondary'} aria-pressed={t===page} onClick={()=>go(t)}>{t}{t==='Review'?' ('+db.proposals.filter(p=>p.status==='pending').length+')':''}</button>)}</div></section>
  {page==='Inventory'&&db.inventory&&<>
  <section className="card stack"><h2>{customer?'Available islands':'Island inventory'} · {db.inventory.length}</h2>
@@ -88,19 +89,16 @@ export default function Islands({state,role,act,busy}){
  {page==='Permissions'&&owner&&<Permissions staff={state.staff} {...{members,db,send,busy}}/>}
  {page==='Import'&&owner&&<Import {...{members,db,send,busy}}/>}
  {page==='Applications'&&<IslandApplications applications={db.applications||[]} {...{role,busy,send}}/>}
- {page==='Agreements'&&<><h2>Existing agreements · {db.contracts.length}</h2>{!db.contracts.length&&<p className="card">No agreements in your view.</p>}{db.contracts.map(({id,customer:who,terms:t,tasks,signature})=><section className="card stack" key={id}>
- {!t.grandfathered?<><h3>Signed agreement · Property #{id}</h3>
- <p>Awaiting first verified payment</p>
- <PaymentPreview terms={{...t,down:t.downRequired}}/>
- <p>Signed {signature.at.slice(0,16).replace('T',' ')} UTC · Rent-to-own notice acknowledged</p>
- </>:<><p className="eyebrow">Grandfathered · Property #{id} · Customer {who}</p><h2>{cash(t.price-t.down-t.regular-t.extra)} remaining at import</h2>
+ {page==='Agreements'&&<><h2>Existing agreements · {db.contracts.length}</h2>{!db.contracts.length&&<p className="card">No agreements in your view.</p>}{db.contracts.map(agreement=>{const {id,customer:who,terms:t,tasks}=agreement;return <section className="card stack" key={id}>
+ {!t.grandfathered?<IslandPayments {...{agreement,role,busy,send,verify,demo}}/>:<>
+<p className="eyebrow">Grandfathered · Property #{id} · Customer {who}</p><h2>{cash(t.price-t.down-t.regular-t.extra)} remaining at import</h2>
  <p>Purchase price {cash(t.price)} · Down {cash(t.down)} · Instalments {cash(t.regular)} · Extra {cash(t.extra)}</p>
  <p>{cash(t.installment)} per {t.days} days · Started {t.start} · Due at import {t.due}</p>
  <p>Original refund {t.refund}% · {t.basis==='all'?'all paid after applicable deductions':t.basis==='down-extra'?'down and extra payments':'custom signed terms'}</p>
  {!customer&&<details><summary>Original terms · {t.reference}</summary><p>{t.original}</p><p>Pledged {cash(t.pledged)} {t.pledgeRef}</p>{t.rows?.map(r=><p key={r.reference}>{r.at} · {r.kind} · {cash(r.amount)} · {r.reference}</p>)}</details>}</>}
  {!!tasks?.length&&<form className="stack" onSubmit={async e=>{const form=e.currentTarget,a=data(e);if(await act('islands',{...a,op:'propose',id},'Sent to owner for review.'))form.reset()}}>
  <label className="field">Recommendation<select name="task">{tasks.map(t=><option key={t} value={t}>{initials[t]}</option>)}</select></label><textarea required name="note" aria-label="Recommendation and evidence" maxLength={700} placeholder="Describe the issue and supporting evidence"/><Save busy={busy}>Submit for owner review</Save></form>}
- </section>)}</>}
+ </section>})}</>}
  {page==='Review'&&!customer&&<><p className="notice amber">Review notes only. Endorsing a recommendation does not change account balances or transfer funds.</p>
  {db.proposals.length===0&&<p>No recommendations yet.</p>}{[...db.proposals].reverse().map(p=><section className="card stack" key={p.id}><strong>{initials[p.task]} · {p.applicationId ? 'Application '+p.applicationId : 'Property #'+p.contract} · {p.status}</strong><small>{p.by} · {p.at}</small><p>{p.note}</p>{p.response&&<p>{p.response}</p>}
  {owner&&p.status==='pending'&&<form className="stack" onSubmit={e=>send({...data(e),op:'review',id:p.id})}><select name="status" aria-label="Decision" required defaultValue=""><option value="">Choose a decision</option><option value="endorsed">Endorse recommendation</option><option value="returned">Return for revision</option><option value="rejected">Reject</option></select><textarea name="note" required maxLength={500} aria-label="Decision reason" placeholder="Reason for decision"/><Save busy={busy}>Record review</Save></form>}</section>)}</>}

@@ -1,3 +1,4 @@
+import {getIslandPaymentProof} from '../server/island-payment-proof.js';
 import {findLoanRecord,allLoanRecords} from '../lib/funding-lifecycle.js';
 import {tradeLoanEligible} from '../lib/collateral-trade.js';
 import {createServer} from '../server/context.js';
@@ -33,7 +34,8 @@ function linkExistingTrade(state,actor,input,ongoing){
  return next;
 }
 export function route(env){
-const {body,identity,loadState,saveState,response,view,reviewDueToday,rateLimit,ownKey,torn,database}=createServer(env);
+const server=createServer(env);
+const {body,identity,loadState,saveState,response,view,reviewDueToday,rateLimit,ownKey,torn,database}=server;
 async function cachedFaction(state,targetId,profile=null,application=null){
  if(!profile){const target=await database().prepare('SELECT profile FROM identities WHERE torn_id=?').bind(targetId).first();profile=target?JSON.parse(target.profile):{};}
  const owner=targetId==='3542697'?{profile:JSON.stringify(profile)}:await database().prepare('SELECT profile FROM identities WHERE torn_id=?').bind('3542697').first();
@@ -62,6 +64,10 @@ async function POST(req:Request){try{const u=await identity(req),a=await body(re
   else verifiedTradeId=verifyClaimedTradeDescription(s,u.torn_id,a.payload,trades);
  }
  let verified=null;
+ if(a.action==='islands'&&a.payload?.op==='verifyInitialPayment'){
+  verified={islandPayment:await getIslandPaymentProof(server,s,u.torn_id,a.payload)};
+  delete a.payload.key;
+ }
  if(a.action==='apply'&&role(s,u.torn_id)==='borrower'){
  const p=u.profile;const fresh=Date.now()-Date.parse(p.checkedAt)<24*60*60*1000;
  if(!fresh||!Number.isFinite(p.networth))throw Error('Refresh your verified net worth in Connections before applying.');

@@ -76,7 +76,7 @@ export async function handle(request,env,ctx){
   }else if(path==='/api/import'&&request.method==='POST'){
    const u=await identity(request);if(u.torn_id!==OWNER_ID)fail('Only the owner can import records.',403);
    await rateLimit(u.platformId+':import',2);const a=await body(request);if(a.confirm!=='IMPORT')fail('Confirm the migration import.');
-   const current=await loadState();if(allLoanRecords(current).length||current.applications.length||current.ledger.length||current.staff.length>1||current.pendingPayments.length||current.transfers.length||current.audit.length)fail('Import is allowed only into a new empty bank.');
+   const current=await loadState();if(allLoanRecords(current).length||current.applications.length||current.ledger.length||current.staff.length>1||current.pendingPayments.length||current.transfers.length||current.audit.length||current.islands)fail('Import is allowed only into a new empty bank.');
    if(a.export?.role!=='owner'||String(a.export?.user?.id)!==OWNER_ID)fail('Use an owner export from the existing bank.');
    const next=a.export.state;validateImport(next);next.processedRequests=[];next.actorId=OWNER_ID;next.testDate=TB.today();TB.log(next,'Imported previous bank','Owner migration export');await saveState(next,current.revision);result=response({ok:true});
   }else{
