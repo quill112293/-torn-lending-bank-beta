@@ -47,7 +47,7 @@ test('Private Islands navigation and owner registration work through the bank cl
   const click=async el=>act(async()=>{el.click()});
   await click(document.querySelector('[data-bank-tab="Private Islands"]'));
   const main=document.querySelector('main');
-  assert.match(main.textContent,/Rent-to-own only/);
+  assert.match(main.textContent,/Private Island Rent-to-Own Only/);
   assert.match(main.textContent,/1,694,780,000/);
   const form=main.querySelector('form');
   form.elements.namedItem('id').value='248';
@@ -60,5 +60,36 @@ test('Private Islands navigation and owner registration work through the bank cl
    await click([...main.querySelectorAll('button')].find(b=>b.textContent===title));
    assert.equal(main.querySelector('button[aria-pressed="true"]').textContent,title);
   }
+ }finally{if(root)await act(async()=>root.unmount());close();}
+});
+
+test('customer opens a listing, submits a payment plan, acknowledges the notice and signs',async()=>{
+ const {close}=setupDom();let root;
+ try {
+  let state=TB.seed(TB.newState());
+  const owner=state.actorId;
+  const user={id:'9000001',name:'Customer',profile:{networth:1e9}};
+  state=applyAction(state,owner,'islands',{op:'register',id:'248',name:'Seaside',cost:1678000000,owned:true});
+  state=applyAction(state,owner,'islands',{op:'listing',id:'248',status:'listed'});
+  const transport={ready:Promise.resolve(),getSavedKey:()=>'',canRestore:()=>true,hasSession:()=>true,notice:()=>'',diagnostics:()=>({}),request:async(path,body)=>{
+   assert.equal(path,'bank');
+   if(body)state=applyAction(state,user.id,body.action,body.payload);
+   return {...project(state,user.id),user};
+  }};
+  await act(async()=>{root=mount(document.getElementById('root'),{transport,bankOrigin:'https://bank.example',keyRole:'Borrower',active:false,native:false});});
+  const click=async el=>act(async()=>{assert.ok(el);el.click();});
+  const button=label=>[...document.querySelectorAll('main button')].find(el=>el.textContent===label);
+  await click(document.querySelector('[data-bank-tab="Private Islands"]'));
+  await click(button('Inventory'));
+  await click(button('Apply for Seaside'));
+  assert.match(document.querySelector('main').textContent,/1,610,041,000/);
+  await click(button('Submit application'));
+  assert.equal(state.islands.applications[0].status,'approved');
+  await click(button('Sign rent-to-own agreement'));
+  assert.equal(state.islands.contracts.length,0);
+  await click(document.querySelector('main input[name="notice"]'));
+  await click(button('Sign rent-to-own agreement'));
+  assert.equal(state.islands.contracts.length,1);
+  assert.match(document.querySelector('main').textContent,/Awaiting first verified payment/);
  }finally{if(root)await act(async()=>root.unmount());close();}
 });

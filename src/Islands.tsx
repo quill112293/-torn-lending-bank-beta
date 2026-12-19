@@ -1,5 +1,6 @@
 import React,{useState} from 'react';
-import {islandTasks,quoteIsland} from '../lib/islands.js';
+import IslandApplications,{IslandApplicationForm,PaymentPreview} from './IslandApplications';
+import {islandNotice,islandTasks,quoteIsland} from '../lib/islands.js';
 
 const cash=n=>'$'+n.toLocaleString('en-US');
 const settingsLabels={markup:'Markup %',down:'Minimum down %',daily:'Minimum daily rate ($)',minimum:'Minimum instalment ($)',years:'Maximum years',agreements:'Active agreements per customer',offerHours:'Catch-up offer hours',expirations:'Expiry limit',graceHours:'Review grace hours',appeals:'Appeals per dispute'};
@@ -54,22 +55,30 @@ function Import({members,db,send,busy}){
 }
 export default function Islands({state,role,act,busy}){
  const db=state.islands,owner=role==='owner',customer=role==='borrower';
- const [page,go]=useState(owner?'Inventory':'Agreements'),[cost,price]=useState('1678000000');
+ const [page,go]=useState(owner?'Inventory':'Agreements'),[cost,price]=useState('1678000000'),[selected,select]=useState('');
  const members=Object.entries(state.borrowers).map(([id,b]:any)=>[id,(b.name||b.profile?.name||'Customer')+' ['+id+']']);
- async function send(payload){if(await act('islands',payload,'Island record saved.'))go(payload.op==='import'?'Agreements':owner?'Inventory':'Agreements')}
- const nav=owner?['Inventory','Agreements','Import','Settings','Permissions','Review','History']:customer?['Agreements','Inventory']:['Agreements','Review'];
+ async function send(payload){
+   if(!await act('islands',payload,'Island record saved.'))return false;
+   if(payload.op==='import'||payload.op==='sign')go('Agreements');
+   if(payload.op==='apply'){select('');go('Applications');}
+   return true;
+ }
+ const nav=owner?['Inventory','Applications','Agreements','Import','Settings','Permissions','Review','History']:customer?['Agreements','Inventory','Applications']:['Agreements','Applications','Review'];
+ const property=customer&&db.inventory.find(p=>p.id===selected);
  const estimate=owner&&quoteIsland(Number(cost),db.settings);
  return <div className="stack" style={{overflowWrap:'anywhere'}}>
- <section className="card"><p className="eyebrow">PRIVATE ISLANDS</p><h1>Rent-to-own only</h1>
- <p>Verified instalments reduce your purchase balance. Your first verified rent-to-own rental gives you permanent VIP-PI eligibility. Standard rentals do not qualify for either benefit.</p>
- <p className="muted">Beta preview · Inventory and existing agreements only. Applications, signing and payments are unavailable here.</p>
+ <section className="card"><h1>{islandNotice.title}</h1>
+ <p>{islandNotice.text}</p>
+ <p className="muted">This beta accepts applications and signatures. Payment collection and verification are still pending.</p>
  <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>{nav.map(t=><button key={t} className={page===t?'primary':'secondary'} aria-pressed={t===page} onClick={()=>go(t)}>{t}{t==='Review'?' ('+db.proposals.filter(p=>p.status==='pending').length+')':''}</button>)}</div></section>
  {page==='Inventory'&&db.inventory&&<>
  <section className="card stack"><h2>{customer?'Available islands':'Island inventory'} · {db.inventory.length}</h2>
  {!db.inventory.length&&<p className="muted">No properties {customer?'listed':'registered'} yet.</p>}
  {db.inventory.map(p=>{const q=customer?p:quoteIsland(p.cost,db.settings);return <div className="card" key={p.id}><strong>{p.name} · #{p.id}</strong>
- {p.status==='assigned'?<p>Assigned · see original agreement</p>:<><p>{owner&&p.status+' · '}{cash(q.price)} · {cash(q.deposit)} minimum down</p>
- {owner&&<button className="secondary" disabled={busy} onClick={()=>send({op:'listing',id:p.id,status:p.status==='listed'?'private':'listed'})}>{p.status==='listed'?'Make private':'List in beta'}</button>}</>}</div>})}</section>
+ {p.status==='assigned'?<p>Assigned · see original agreement</p>:<><p>{owner&&(p.reserved?'Reserved for signing':p.status)+' · '}{cash(q.price)} · {cash(q.deposit)} minimum down</p>
+ {owner&&<button className="secondary" disabled={busy||p.reserved} onClick={()=>send({op:'listing',id:p.id,status:p.status==='listed'?'private':'listed'})}>{p.status==='listed'?'Make private':'List in beta'}</button>}
+ {customer&&<button className="secondary" onClick={()=>select(p.id)}>Apply for {p.name}</button>}</>}</div>})}</section>
+ {property&&<IslandApplicationForm key={property.id+':'+property.price+':'+property.deposit} {...{property,send,busy}}/>}
  {owner&&<form className="card stack" onSubmit={async e=>{const form=e.currentTarget,a=data(e);if(await act('islands',{...a,op:'register',owned:a.owned==='on'},'Private island registered.'))form.reset()}}>
  <h2>Register an island</h2><Input name="id" label="Torn property ID"/><Input name="name" type="text" max={60} label="Listing name"/>
  <label className="field">Base cost ($)<input type="number" min="1" max="1000000000000" name="cost" required value={cost} onChange={e=>price(e.target.value)}/></label>
@@ -78,17 +87,22 @@ export default function Islands({state,role,act,busy}){
  {page==='Settings'&&owner&&<form className="card stack" onSubmit={e=>send({op:'settings',settings:data(e)})}><h2>New agreement defaults</h2><p>These settings update listing estimates. Existing terms remain unchanged.</p><div className="form-grid">{Object.entries(settingsLabels).map(([name,label])=><Input key={name} {...{name,label}} step={['down','markup'].includes(name)?0.01:1} value={db.settings[name]}/>)}</div><Save busy={busy}>Save defaults</Save></form>}
  {page==='Permissions'&&owner&&<Permissions staff={state.staff} {...{members,db,send,busy}}/>}
  {page==='Import'&&owner&&<Import {...{members,db,send,busy}}/>}
- {page==='Agreements'&&<><h2>Existing agreements · {db.contracts.length}</h2>{!db.contracts.length&&<p className="card">No agreements in your view.</p>}{db.contracts.map(({id,customer:who,terms:t,tasks})=><section className="card stack" key={id}>
- <p className="eyebrow">Grandfathered · Property #{id} · Customer {who}</p><h2>{cash(t.price-t.down-t.regular-t.extra)} remaining at import</h2>
+ {page==='Applications'&&<IslandApplications applications={db.applications||[]} {...{role,busy,send}}/>}
+ {page==='Agreements'&&<><h2>Existing agreements · {db.contracts.length}</h2>{!db.contracts.length&&<p className="card">No agreements in your view.</p>}{db.contracts.map(({id,customer:who,terms:t,tasks,signature})=><section className="card stack" key={id}>
+ {!t.grandfathered?<><h3>Signed agreement · Property #{id}</h3>
+ <p>Awaiting first verified payment</p>
+ <PaymentPreview terms={{...t,down:t.downRequired}}/>
+ <p>Signed {signature.at.slice(0,16).replace('T',' ')} UTC · Rent-to-own notice acknowledged</p>
+ </>:<><p className="eyebrow">Grandfathered · Property #{id} · Customer {who}</p><h2>{cash(t.price-t.down-t.regular-t.extra)} remaining at import</h2>
  <p>Purchase price {cash(t.price)} · Down {cash(t.down)} · Instalments {cash(t.regular)} · Extra {cash(t.extra)}</p>
  <p>{cash(t.installment)} per {t.days} days · Started {t.start} · Due at import {t.due}</p>
  <p>Original refund {t.refund}% · {t.basis==='all'?'all paid after applicable deductions':t.basis==='down-extra'?'down and extra payments':'custom signed terms'}</p>
- {!customer&&<details><summary>Original terms · {t.reference}</summary><p>{t.original}</p><p>Pledged {cash(t.pledged)} {t.pledgeRef}</p>{t.rows?.map(r=><p key={r.reference}>{r.at} · {r.kind} · {cash(r.amount)} · {r.reference}</p>)}</details>}
+ {!customer&&<details><summary>Original terms · {t.reference}</summary><p>{t.original}</p><p>Pledged {cash(t.pledged)} {t.pledgeRef}</p>{t.rows?.map(r=><p key={r.reference}>{r.at} · {r.kind} · {cash(r.amount)} · {r.reference}</p>)}</details>}</>}
  {!!tasks?.length&&<form className="stack" onSubmit={async e=>{const form=e.currentTarget,a=data(e);if(await act('islands',{...a,op:'propose',id},'Sent to owner for review.'))form.reset()}}>
  <label className="field">Recommendation<select name="task">{tasks.map(t=><option key={t} value={t}>{initials[t]}</option>)}</select></label><textarea required name="note" aria-label="Recommendation and evidence" maxLength={700} placeholder="Describe the issue and supporting evidence"/><Save busy={busy}>Submit for owner review</Save></form>}
  </section>)}</>}
  {page==='Review'&&!customer&&<><p className="notice amber">Review notes only. Endorsing a recommendation does not change account balances or transfer funds.</p>
- {db.proposals.length===0&&<p>No recommendations yet.</p>}{[...db.proposals].reverse().map(p=><section className="card stack" key={p.id}><strong>{initials[p.task]} · Property #{p.contract} · {p.status}</strong><small>{p.by} · {p.at}</small><p>{p.note}</p>{p.response&&<p>{p.response}</p>}
+ {db.proposals.length===0&&<p>No recommendations yet.</p>}{[...db.proposals].reverse().map(p=><section className="card stack" key={p.id}><strong>{initials[p.task]} · {p.applicationId ? 'Application '+p.applicationId : 'Property #'+p.contract} · {p.status}</strong><small>{p.by} · {p.at}</small><p>{p.note}</p>{p.response&&<p>{p.response}</p>}
  {owner&&p.status==='pending'&&<form className="stack" onSubmit={e=>send({...data(e),op:'review',id:p.id})}><select name="status" aria-label="Decision" required defaultValue=""><option value="">Choose a decision</option><option value="endorsed">Endorse recommendation</option><option value="returned">Return for revision</option><option value="rejected">Reject</option></select><textarea name="note" required maxLength={500} aria-label="Decision reason" placeholder="Reason for decision"/><Save busy={busy}>Record review</Save></form>}</section>)}</>}
  {page==='History'&&owner&&<section className="card stack"><h2>Owner history</h2>{[...db.history].reverse().map((h,i)=><div key={i}><strong>{h.op} · {h.actor}</strong><p>{h.detail}</p><small>{h.at}</small></div>)}</section>}
  </div>

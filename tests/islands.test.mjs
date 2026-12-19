@@ -89,3 +89,86 @@ test('opening payment history reconciles by category without changing totals or 
  assert.throws(()=>run(s,{...terms,rows:rows.replace('regular','extra')}));
  assert.throws(()=>run(run(n,{...listing,id:'456'}),{...terms,id:'456',reference:'new',rows}));
 });
+
+const listed=()=>run(run(fresh(),listing),{op:'listing',id:'123',status:'listed'});
+const application={op:'apply',propertyId:'123',price:1694780000,deposit:84739000,down:84739000,installment:50000000,days:50};
+
+test('the $50M for 50 days plan reserves one island and signs a saved offer with no payment credit',()=>{
+ const s=listed(),n=run(s,application,one);
+ const app=get(n,one).applications[0];
+ assert.equal(app.status,'approved');
+ assert.equal(app.terms.financed,1610041000);
+ assert.equal(app.terms.regularPayments,32);
+ assert.equal(app.terms.finalPayment,10041000);
+ assert.equal(app.terms.finalDays,11);
+ assert.equal(app.terms.estimatedDays,1611);
+ assert.deepEqual(get(n,two).inventory,[]);
+ assert.deepEqual(get(n,two).applications,[]);
+ assert.throws(()=>run(n,application,two),/available/);
+ assert.throws(()=>run(n,{op:'listing',id:'123',status:'private'}),/reserved/);
+ const sign={op:'sign',id:app.id,noticeVersion:1,acknowledge:true};
+ assert.throws(()=>run(n,sign,two),/unavailable/);
+ assert.throws(()=>run(n,{...sign,acknowledge:false},one),/acknowledge/);
+ assert.throws(()=>run(n,{...sign,noticeVersion:0},one),/acknowledge/);
+ const changed=run(n,{op:'settings',settings:{...islandDefaults,markup:5,down:10}});
+ const signed=run(changed,sign,one),agreement=get(signed,one).contracts[0];
+ assert.equal(agreement.terms.price,1694780000);
+ assert.equal(agreement.terms.downRequired,84739000);
+ assert.equal(agreement.terms.down,0);
+ assert.equal(agreement.status,'awaiting_first_payment');
+ assert.equal(agreement.signature.by,one);
+ assert.equal(agreement.signature.notice.version,1);
+ assert.equal(agreement.signature.at,signed.islands.applications[0].signedAt);
+ assert.equal(get(signed,two).contracts.length,0);
+ assert.equal(signed.islands.inventory[0].status,'assigned');
+ assert.equal(signed.borrowers[one].piRto,n.borrowers[one].piRto);
+ assert.deepEqual(signed.ledger,s.ledger);
+ assert.throws(()=>run(signed,sign,one),/signing window/);
+});
+
+test('exception applications require an owner decision and signing releases competing pending applications',()=>{
+ let s=run(listed(),{...application,days:90},one);
+ const app=get(s,one).applications[0];
+ assert.equal(app.status,'pending');
+ assert.match(app.reasons.join(' '),/daily rate/i);
+ assert.throws(()=>run(s,{...application,days:90},one),/open application/);
+ s=run(s,{...application,days:70},two);
+ s=run(s,{...grant,customers:{[one]:['agreements']}});
+ const action={op:'decideApplication',id:app.id,decision:'approve',reason:'Approved an exception'};
+ assert.throws(()=>run(s,action,staff),/permissions/);
+ s=run(s,{op:'propose',applicationId:app.id,task:'agreements',note:'Verified the request'},staff);
+ assert.equal(get(s,staff).proposals[0].applicationId,app.id);
+ assert.equal(get(s,staff).applications.length,1);
+ s=run(s,action);
+ s=run(s,{op:'sign',id:app.id,noticeVersion:1,acknowledge:true},one);
+ assert.equal(get(s,two).applications[0].status,'unavailable');
+});
+
+test('signing expiry and withdrawal free the reservation and stale quotes are rejected',()=>{
+ const start=listed();
+ assert.throws(()=>run(start,{...application,price:application.price-1},one),/quote/);
+ const n=run(start,application,one);
+ const app=get(n,one).applications[0];
+ const stale=structuredClone(n);
+ stale.islands.applications[0].signBy='2026-01-01T00:00:00.000Z';
+ assert.equal(get(stale,one).applications[0].status,'expired');
+ assert.equal(get(stale,two).inventory.length,1);
+ assert.throws(()=>run(stale,{op:'sign',id:app.id,noticeVersion:1,acknowledge:true},one),/signing window/);
+ assert.equal(get(run(stale,application,two),two).applications[0].status,'approved');
+ const released=run(n,{op:'withdraw',id:app.id},one);
+ assert.equal(get(released,two).inventory.length,1);
+ assert.equal(get(released,one).applications[0].status,'withdrawn');
+});
+
+test('term and active-agreement limits route to owner approval while errors leave balances untouched',()=>{
+ const s=run(run(imported(),{...listing,id:'456'}),{op:'listing',id:'456',status:'listed'});
+ const p={...application,propertyId:'456',installment:10000000,days:100};
+ const n=run(s,p,one);
+ const app=get(n,one).applications[0];
+ assert.equal(app.status,'pending');
+ assert.match(app.reasons.join(' '),/term exceeds/);
+ assert.match(app.reasons.join(' '),/reached the automatic approval limit/);
+ assert.throws(()=>run(s,{...p,down:0},one),/whole number/);
+ assert.throws(()=>run(s,{...p,installment:application.price},one),/whole number/);
+ assert.deepEqual(n.islands.contracts,s.islands.contracts);
+});
