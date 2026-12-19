@@ -187,3 +187,94 @@ test('the Worker credits the first and second $50M rentals once and advances the
  assert.deepEqual(persisted(env).islands.contracts[0],account);
 
 });
+
+test('the Worker splits $100M against $65M recovery once across fresh, stale and aliased retry requests',async t=>{
+ const now=Date.UTC(2026,11,19,20);
+ t.mock.timers.enable({apis:['Date'],now});
+ const env=await fixture(),sqlite=env.DB.sqlite,session='b'.repeat(64);
+ const stamp=new Date(now).toISOString();
+ sqlite.prepare('INSERT INTO allowed_members(torn_id,created_at,created_by) VALUES(?,?,?)').run(borrower,stamp,owner);
+ sqlite.prepare('INSERT INTO identities(id,torn_id,name,profile,verified_at) VALUES(?,?,?,?,?)').run('torn:'+borrower,borrower,'Customer','{}',stamp);
+ sqlite.prepare('INSERT INTO sessions(token_hash,torn_id,expires_at) VALUES(?,?,0)').run(await digest(session),borrower);
+ const update=(actor,op)=>applyAction(persisted(env),actor,'islands',op);
+ const persist=s=>sqlite.prepare('UPDATE bank_state SET data=? WHERE id=?').run(JSON.stringify(s),'main');
+ persist(update(owner,{op:'register',id:'248',name:'Seaside',owned:true,cost:1678000000}));
+ persist(update(owner,{op:'listing',id:'248',status:'listed'}));
+ persist(update(borrower,{op:'apply',propertyId:'248',price:1694780000,deposit:84739000,down:130e6,installment:50e6,days:50}));
+ const application=persisted(env).islands.applications[0];
+ persist(update(borrower,{op:'sign',id:application.id,noticeVersion:1,acknowledge:true}));
+ let state=applyAction(persisted(env),owner,'islands',{op:'verifyInitialPayment',id:'248',kind:'down'},TB.today(),{islandPayment:{
+   reference:'torn-api-trade:91001',tradeId:'91001',amount:130e6,completedAt:stamp,source:'Torn API trade'
+ }});
+ persist(state);
+ persist(update(owner,{op:'recordRentalManually',id:'248',kind:'firstRental',completedAt:stamp.slice(0,19),
+   amount:50e6,days:50,reference:'first-248',checked:true,evidence:'Owner confirmed signed Torn rental'}));
+ state=persisted(env);
+ // The real owner-only setoff path below creates the $65M recovery, rather than seeding the expected split.
+ const loan=state.fundingRequests.pop();
+ Object.assign(loan,{status:'active',fundedOn:'2026-11-01',start:'2026-11-01',maturity:'2026-12-01',issuer:owner,rate:0,termInterest:0,
+   collateralConfirmed:{amount:65e6,piAmount:65e6,holder:owner,by:owner}});
+ state.loans.push(loan);
+ state.borrowers[borrower].strikes.push({loanId:loan.id,finalDefaultOn:'2026-12-08',event:loan.id+':2026-12-01'});
+ persist(state);
+ persist(update(owner,{op:'setIslandPledge',id:'248',loanId:loan.id,amount:65e6,reason:'Confirm available refundable down payment as loan collateral'}));
+ const applyPledge={op:'applyIslandPledge',id:'248',loanId:loan.id,amount:65e6,expectedPledge:65e6,reason:'Loan at the verified final-payment liquidation cutoff'};
+ assert.throws(()=>update(borrower,applyPledge),/only the owner/i);
+ persist(update(owner,applyPledge));
+ assert.throws(()=>update(owner,applyPledge),/pledge changed/);
+ let before=persisted(env);
+ const originalPurchase=before.islands.contracts[0].terms.price-130e6-50e6;
+ assert.equal(before.islands.contracts[0].recovery.balance,65e6);
+ assert.equal(before.loans[0].payments[0].islandCredit,65e6);
+ assert.deepEqual(before.ledger,[]);
+ const act=(payload,id,who=token,revision=persisted(env).revision)=>call(env,'bank',{action:'islands',payload,requestId:id,revision},who);
+ const prepared=await act({op:'requestExtra',id:'248',amount:100e6},'pi-100m',session);
+ assert.equal(prepared.status,200,prepared.data.error);
+ const contract=prepared.data.state.islands.contracts[0],intent=contract.extraRequests[0];
+ assert.equal(contract.balances.accountRecovery,65e6);
+ assert.deepEqual(intent.allocation,{purchase:35e6,recovery:[{id:'248',amount:65e6}]});
+ const key='MockOwnerKey0001',trade={id:91002,description:intent.id,completed_at:now/1000,user:{id:Number(owner)},trader:{id:Number(borrower)},
+   items:[{type:'Money',user_id:Number(borrower),details:{amount:100e6}}]};
+ let tradeReads=0;
+ t.mock.method(globalThis,'fetch',async(url,options)=>{
+   assert.equal(options.headers.Authorization,'ApiKey '+key);
+   if(url.pathname==='/v2/user/basic')return Response.json({profile:{id:Number(owner)}});
+   assert.ok(['/v2/user/90002/trade','/v2/user/91002/trade'].includes(url.pathname));
+   tradeReads++;
+   return Response.json({trade});
+ });
+ const verify={op:'verifyExtraPayment',id:'248',intentId:intent.id,tradeId:'90002',key};
+ const denied=await act(verify,'pi-verify-borrower',session);
+ assert.equal(denied.status,400);assert.equal(tradeReads,0);
+ const sync=await call(env,'trades',{key,tradeId:'91002'});
+ assert.equal(sync.status,200,sync.data.error);
+ assert.match(sync.data.results[0].result,/Private Islands agreement/);
+ assert.deepEqual(persisted(env).pendingPayments,before.pendingPayments);
+ const preCredit=persisted(env).revision;
+ const applied=await act(verify,'pi-verify-100m');
+ assert.equal(applied.status,200,applied.data.error);
+ const accepted=persisted(env),after=accepted.islands.contracts[0],extra=after.payments.at(-1);
+ assert.equal(extra.purchaseCredit,35e6);
+ assert.equal(extra.newRefundable,17.5e6);
+ assert.deepEqual(extra.recoveryCredit,[{id:'248',amount:65e6,balance:0}]);
+ assert.equal(after.recovery.balance,0);
+ assert.equal(applied.data.state.islands.contracts[0].balances.refundable,82.5e6);
+ assert.equal(applied.data.state.islands.contracts[0].balances.purchase,originalPurchase-35e6);
+ assert.equal(after.nextDueAt,contract.nextDueAt);
+ const cached=await act(verify,'pi-verify-100m',token,preCredit);
+ assert.equal(cached.status,200,cached.data.error);
+ const stale=await act({...verify,tradeId:'91002'},'pi-verify-stale',token,preCredit);
+ assert.equal(stale.status,409);
+ const fetchesBeforeRetry=tradeReads;
+ const retry=await act({...verify,tradeId:'91002'},'pi-verify-new-request');
+ assert.equal(retry.status,200,retry.data.error);
+ assert.equal(tradeReads,fetchesBeforeRetry);
+ assert.deepEqual(persisted(env).islands.contracts[0],after);
+ assert.deepEqual(persisted(env).ledger,[]);
+ const future=await act({op:'requestExtra',id:'248',amount:100e6},'pi-new-extra',session);
+ assert.equal(future.status,200,future.data.error);
+ const later=future.data.state.islands.contracts[0].extraRequests.at(-1);
+ const replay=await act({...verify,intentId:later.id},'pi-credit-old-receipt');
+ assert.equal(replay.status,400);assert.match(replay.data.error,/description/);
+ assert.deepEqual(persisted(env).islands.contracts[0].payments,after.payments);
+});

@@ -104,6 +104,11 @@ test('customer signs and can request catch-up from the agreement after a missed 
   await act(async()=>{root=mount(document.getElementById('root'),{transport,bankOrigin:'https://bank.example',keyRole:'Borrower',active:false,native:false});});
   await click(document.querySelector('[data-bank-tab="Private Islands"]'));
   assert.match(document.querySelector('main').textContent,/Renewal · Grace period/);
+  await click(button('Use exact payoff'));
+  assert.equal(document.querySelector('main input[name="amount"]').value,'1510041000');
+  await click(button('Prepare extra payment'));
+  assert.equal(state.islands.contracts[0].extraRequests[0].amount,1510041000);
+  assert.match(document.querySelector('main').textContent,/Extra payment awaiting verification/);
   await click(button('Request catch-up offer'));
   assert.equal(state.islands.contracts[0].catchUpRequests[0].status,'pending');
   assert.match(document.querySelector('main').textContent,/Catch-up request awaiting owner approval/);

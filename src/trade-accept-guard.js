@@ -1,3 +1,5 @@
+import {ownerReviewedRecovery} from '../lib/island-equity.js';
+import {piTradeCollateralAllowed} from '../lib/pi-collateral.js';
 import {hasVerifiedTradeCollateral} from '../lib/collateral-shortfall.js';
 import {allLoanRecords} from '../lib/funding-lifecycle.js';
 import {expectedCollateralForLoan} from '../lib/expected-collateral.js';
@@ -65,6 +67,7 @@ export async function loanAcceptPolicy(data,route,context={}){
  if(!money(loan.principal)||loan.principal<=0||!money(loan.collateralRequired))return blocked('The approved amount or required collateral is unavailable. Refresh Loan details.');
  if(state.bankOnline!==true||(state.borrowers?.[loan.borrowerId]?.flags||[]).some(flag=>!flag.lifted))return blocked('The bank or borrower is currently on hold. Ask the receiving lender to review the request.');
  if(!date(loan.start)||!date(state.testDate)||loan.start>state.testDate)return blocked('The agreed start date has not arrived. Ask the receiving lender to review the dates.');
+ if(!ownerReviewedRecovery(state,loan))return blocked('Outstanding island recovery requires owner approval before funding.');
  if(!hasAcceptedLoanTerms(loan))return blocked('The borrower must accept the loan terms and confirm collateral first.');
  if(flow?.verificationMode!=='manual'||flow.version!==2)return blocked('Complete the manual collateral and funds confirmations in Loan details before accepting.');
  if(typeof intent.intentId!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(intent.intentId)||flow.intentId!==intent.intentId||String(flow.nativeTradeId)!==route.tradeId||flow.reference!==loan.reference||String(flow.borrowerId)!==String(loan.borrowerId)||String(flow.staffId)!==staffId)return blocked('The saved confirmations belong to a different trade. Refresh Loan details.');
@@ -72,7 +75,7 @@ export async function loanAcceptPolicy(data,route,context={}){
  if(!placement||placement.by!==loan.borrowerId||placement.source!=='Manual borrower confirmation'||!stamp(placement.at))return blocked('Waiting for the borrower to confirm collateral.');
  if(flow.stage!=='funds_added'||!funds||String(funds.by)!==staffId||String(flow.reservedBy)!==staffId)return blocked('Waiting for the receiving lender to add and confirm the loan funds.');
  if(funds.source!=='Manual staff confirmation'||funds.amount!==loan.principal||!money(funds.credited)||!hasVerifiedTradeCollateral(loan,loan.collateralRequired,funds.credited)||!stamp(funds.at)||Date.parse(funds.at)<Date.parse(placement.at))return blocked('The saved funds or collateral confirmation does not match the approved request.');
- if(funds.piAmount&&state.borrowers?.[loan.borrowerId]?.piRto!==true)return blocked('The saved PI collateral status needs staff review before accepting.');
+ if(!piTradeCollateralAllowed(state,loan,funds.piAmount||0))return blocked('The saved PI collateral status needs staff review before accepting.');
  if(typeof fingerprint!=='string'||!fingerprint||placement.termsFingerprint!==fingerprint||funds.termsFingerprint!==fingerprint||funds.collateralPlacedAt!==placement.at)return blocked('The loan terms or collateral confirmation changed. Complete the current confirmations before accepting.');
  const proposal=expectedCollateralForLoan(state,loan);
  if(!proposal||!loan.rules)return blocked('The approved collateral details are unavailable. Refresh Loan details before accepting.');

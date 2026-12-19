@@ -274,3 +274,41 @@ test('the second expired catch-up offer suspends requests until the owner allows
  assert.equal(get(s,one).contracts[0].renewal.canRequest,true);
  assert.equal(s.islands.contracts[0].nextDueAt,period);
 });
+
+test('account-wide recovery allocation and exact payoff preserve loan holds',()=>{
+ const s=fresh(),loan=s.loans[0],alt={...loan,id:'LOAN-ALT',status:'active',collateralConfirmed:{amount:150e6,piAmount:0}};
+ const terms={price:200e6,regular:50e6,down:130e6,extra:0,refund:50,grandfathered:false};
+ const first={id:'123',customer:one,terms:{...terms},status:'active',nextDueAt:'2027-01-01T00:00:00.000Z',recovery:{balance:60e6,since:'2026-12-01'}};
+ const second={id:'456',customer:one,terms:{...terms},status:'active',recovery:{balance:40e6,since:'2026-12-02'}};
+ s.loans.push(alt);
+ s.islands={settings:{},contracts:[first,second],inventory:[first,second].map(c=>({id:c.id,owner,status:'assigned'})),applications:[],access:{},proposals:[],history:[]};
+ assert.throws(()=>run(s,{op:'setIslandPledge',id:'123',loanId:loan.id,amount:5e6,reason:'Recovery balance is outstanding'}),/recovery balance/);
+ assert.throws(()=>run(s,{op:'requestExtra',id:'123',amount:120000001},one),/exceeds/);
+ const pending=run(s,{op:'requestExtra',id:'123',amount:50e6},one);
+ assert.deepEqual(pending.islands.contracts[0].extraRequests[0].allocation,{purchase:0,recovery:[{id:'123',amount:30e6},{id:'456',amount:20e6}]});
+ const manual=structuredClone(s);
+ manual.islands.settings={recoveryPriority:'smallest'};
+ const chosen=run(manual,{op:'requestExtra',id:'123',amount:50e6},one);
+ assert.deepEqual(chosen.islands.contracts[0].extraRequests[0].allocation,{purchase:0,recovery:[{id:'456',amount:40e6},{id:'123',amount:10e6}]});
+
+ for(const c of s.islands.contracts)delete c.recovery;
+ const firstPledge=run(s,{op:'setIslandPledge',id:'123',loanId:loan.id,amount:25e6,reason:'Pledge approved on the borrower’s first island'});
+ assert.throws(()=>run(firstPledge,{op:'setIslandPledge',id:'123',loanId:alt.id,amount:15e6,reason:'Duplicate request for the same island'}),/already secures another loan/);
+ const both=run(firstPledge,{op:'setIslandPledge',id:'456',loanId:loan.id,amount:25e6,reason:'Pledge approved on the borrower’s second island'});
+ assert.equal(both.loans[0].islandCollateralAmount,50e6);
+ const payoff=run(both,{op:'requestExtra',id:'123',amount:20e6},one);
+ const intent=payoff.islands.contracts[0].extraRequests[0];
+ const paid=applyAction(payoff,owner,'islands',{op:'verifyExtraPayment',id:'123',intentId:intent.id},TB.today(),{islandPayment:{
+   reference:'torn-api-trade:92000',tradeId:'92000',amount:20e6,completedAt:new Date().toISOString(),source:'Torn API trade'
+ }});
+ const view=get(paid,one).contracts[0];
+ assert.equal(view.status,'paid_in_full');
+ assert.equal(view.nextDueAt,null);
+ assert.equal(view.balances.transferClear,false);
+ assert.equal(view.transferAfter,first.nextDueAt);
+ assert.throws(()=>run(paid,{op:'setIslandPledge',id:'123',loanId:loan.id,amount:0,reason:'Insufficient remaining collateral'}),/replacement collateral/);
+ const settled=structuredClone(paid);
+ settled.loans[0].status='repaid';
+ const released=run(settled,{op:'setIslandPledge',id:'123',loanId:loan.id,amount:0,reason:'Loan fully repaid'});
+ assert.equal(get(released,one).contracts[0].balances.transferClear,true);
+});

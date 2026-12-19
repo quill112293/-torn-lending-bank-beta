@@ -1,4 +1,4 @@
-# Private Islands in beta.104
+# Private Islands in beta.105
 
 The beta Worker and client use the existing bank endpoint and revision checks. Beta.102 adds customer applications and signing without a separate database migration.
 
@@ -32,4 +32,12 @@ The beta Worker and client use the existing bank endpoint and revision checks. B
 - A timely acceptance reported for review remains protected while the evidence is checked. A qualifying pending catch-up request protects the deadline once per period. If declined after the deadline, the configured review grace applies. Expirations count toward the limit and the owner may allow another request. Billing penalties and cancellations require owner review.
 - Signed grandfathered imports retain their original terms and opening payment history. The automated renewal flow applies to agreements activated by verified first payments.
 
-Dispute execution, additional-payoff methods and collateral allocation are later stages.
+## Extra payments and collateral
+
+- Open an activated agreement to prepare an extra payment or select its exact payoff. Use the payment-specific reference as the Torn trade description and send the exact amount in cash only. The owner verifies the completed trade from the agreement. An extra-payment receipt can post once.
+- Recovery across the account takes priority. The default allocation is proportional by outstanding recovery balance. The owner can change the order under Settings. Recovery restores refundable value dollar-for-dollar. Only the portion credited toward purchase creates new refundable value at the agreement’s rate.
+- The owner can pledge eligible refundable value against an approved or funded loan. Multiple islands may support one loan, and an island may secure one loan at a time. Managed island collateral must match the owner-approved amount in the Torn trade review. Staff recommend changes through the existing owner review queue.
+- Applying pledged value uses the lending system’s liquidation cutoff and records noncash loan credit. Purchase progress stays in place while the applied value becomes recovery. While recovery is outstanding, new borrowing requires owner approval.
+- Exact payoff stops renewal charges and shows whether collateral or recovery holds remain. Where a Torn rental is still in effect, the agreement shows when it ends. The saved grandfathered terms continue to govern imported agreements.
+
+Dispute resolutions, refund payouts and Torn ownership-transfer verification are later stages.

@@ -1,3 +1,4 @@
+import {allLoanRecords} from '../lib/funding-lifecycle.js';
 import React,{useState} from 'react';
 import IslandApplications,{IslandApplicationForm} from './IslandApplications';
 import IslandPayments from './IslandPayments';
@@ -85,12 +86,15 @@ export default function Islands({state,role,act,busy,verify,demo}){
  <label className="field">Base cost ($)<input type="number" min="1" max="1000000000000" name="cost" required value={cost} onChange={e=>price(e.target.value)}/></label>
  <p>Price {cash(estimate.price)} · Down {cash(estimate.deposit)} · Financed {cash(estimate.price-estimate.deposit)}</p>
  <label><input style={{width:'auto'}} type="checkbox" name="owned" required/> I own this island. Keep it private until I list it.</label><Save busy={busy}>Register privately</Save></form>}</>}
- {page==='Settings'&&owner&&<form className="card stack" onSubmit={e=>send({op:'settings',settings:data(e)})}><h2>New agreement defaults</h2><p>These settings update listing estimates. Existing terms remain unchanged.</p><div className="form-grid">{Object.entries(settingsLabels).map(([name,label])=><Input key={name} {...{name,label}} step={['down','markup'].includes(name)?0.01:1} value={db.settings[name]}/>)}</div><Save busy={busy}>Save defaults</Save></form>}
+ {page==='Settings'&&owner&&<form className="card stack" onSubmit={e=>send({op:'settings',settings:data(e)})}><h2>New agreement defaults</h2><p>Set pricing for new agreements and choose how account-wide recovery payments are allocated.</p><div className="form-grid">{Object.entries(settingsLabels).map(([name,label])=><Input key={name} {...{name,label}} step={['down','markup'].includes(name)?0.01:1} value={db.settings[name]}/>)}</div><label className="field">Recovery repayment priority <select name="recoveryPriority" defaultValue={db.settings.recoveryPriority||'proportional'}>
+ <option value="proportional">Proportional by balance</option><option value="oldest">Oldest recovery first</option><option value="largest">Largest balance first</option><option value="smallest">Smallest balance first</option><option value="manual">Use property order</option>
+ </select></label><label className="field">Manual property priority (comma-separated IDs) <input name="recoveryOrder" defaultValue={db.settings.recoveryOrder||''} maxLength={800}/></label>
+ <Save busy={busy}>Save defaults</Save></form>}
  {page==='Permissions'&&owner&&<Permissions staff={state.staff} {...{members,db,send,busy}}/>}
  {page==='Import'&&owner&&<Import {...{members,db,send,busy}}/>}
  {page==='Applications'&&<IslandApplications applications={db.applications||[]} {...{role,busy,send}}/>}
  {page==='Agreements'&&<><h2>Existing agreements · {db.contracts.length}</h2>{!db.contracts.length&&<p className="card">No agreements in your view.</p>}{db.contracts.map(agreement=>{const {id,customer:who,terms:t,tasks}=agreement;return <section className="card stack" key={id}>
- {!t.grandfathered?<IslandPayments {...{agreement,role,busy,send,verify,demo}}/>:<>
+ {!t.grandfathered?<IslandPayments {...{agreement,role,busy,send,verify,demo}} loans={allLoanRecords(state)}/>:<>
 <p className="eyebrow">Grandfathered · Property #{id} · Customer {who}</p><h2>{cash(t.price-t.down-t.regular-t.extra)} remaining at import</h2>
  <p>Purchase price {cash(t.price)} · Down {cash(t.down)} · Instalments {cash(t.regular)} · Extra {cash(t.extra)}</p>
  <p>{cash(t.installment)} per {t.days} days · Started {t.start} · Due at import {t.due}</p>

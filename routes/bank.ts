@@ -64,7 +64,7 @@ async function POST(req:Request){try{const u=await identity(req),a=await body(re
   else verifiedTradeId=verifyClaimedTradeDescription(s,u.torn_id,a.payload,trades);
  }
  let verified=null;
- if(a.action==='islands'&&a.payload?.op==='verifyInitialPayment'){
+ if(a.action==='islands'&&['verifyInitialPayment','verifyExtraPayment'].includes(a.payload?.op)){
   verified={islandPayment:await getIslandPaymentProof(server,s,u.torn_id,a.payload)};
   delete a.payload.key;
  }

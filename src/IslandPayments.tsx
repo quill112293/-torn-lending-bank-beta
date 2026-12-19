@@ -1,17 +1,18 @@
+import IslandEquity from './IslandEquity';
 import React from 'react';
 import IslandCatchUp from './IslandCatchUp';
 import {PaymentPreview} from './IslandApplications';
 
 const cash = amount => '$' + amount.toLocaleString('en-US');
 const tornTime = iso => iso.slice(0,19).replace('T',' ') + ' UTC';
-const labels = {down:'Down payment', firstRental:'First rental payment',renewal:'Renewal payment'};
+const labels = {down:'Down payment', firstRental:'First rental payment',renewal:'Renewal payment',extra:'Extra payment'};
 
 function submit(event, callback) {
   event.preventDefault();
   return callback(Object.fromEntries(new FormData(event.currentTarget)));
 }
 
-export default function IslandPayments({agreement,role,busy,send,verify,demo}) {
+export default function IslandPayments({agreement,role,busy,send,verify,demo,loans}) {
   const {id,customer,sellerId,terms,signature,nextDueAt,status,tasks,renewal} = agreement;
   const payments = agreement.payments || [];
   const reports = agreement.paymentReports || [];
@@ -38,6 +39,7 @@ export default function IslandPayments({agreement,role,busy,send,verify,demo}) {
       {nextDueAt && <><dt>Next payment due</dt><dd>{tornTime(nextDueAt)}</dd></>}
     </dl>
     {(ready||paidInFull)&&<p>Permanent VIP-PI eligibility earned. Your usual lending rules apply to each loan application.</p>}
+    <IslandEquity {...{agreement,role,busy,send,verify,demo,loans}}/>
     <IslandCatchUp {...{agreement,role,busy,send}}/>
     {canPay&&<div className="stack" key={period||kind}>
       <h4>{period&&renewal.remaining<amount?'Final payoff receipt review':<>{labels[kind]} due · {cash(kind==='down'?downDue:amount)}</>}</h4>
@@ -98,6 +100,7 @@ export default function IslandPayments({agreement,role,busy,send,verify,demo}) {
       {payments.map(payment=><div key={payment.reference}>
         <p>{labels[payment.kind]} · {cash(payment.amount)} · {tornTime(payment.completedAt)}</p>
         <p>{payment.source} · {payment.reference}</p>
+        {payment.kind==='extra'&&<p>Purchase credit {cash(payment.purchaseCredit)} · Recovery restored {cash((payment.recoveryCredit||[]).reduce((total,item)=>total+item.amount,0))} · New refundable value {cash(payment.newRefundable)}</p>}
       </div>)}
     </details>}
     <details><summary>Signed payment plan</summary>
