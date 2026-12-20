@@ -3,6 +3,7 @@ import React,{useState} from 'react';
 import IslandApplications,{IslandApplicationForm} from './IslandApplications';
 import IslandPayments from './IslandPayments';
 import IslandRefund from './IslandRefund';
+import IslandDisputes from './IslandDisputes';
 import {islandNotice,islandTasks,quoteIsland} from '../lib/islands.js';
 
 const cash=n=>'$'+n.toLocaleString('en-US');
@@ -102,6 +103,7 @@ export default function Islands({state,role,act,busy,verify,demo}){
  <p>Original refund {t.refund}% · {t.basis==='all'?'all paid after applicable deductions':t.basis==='down-extra'?'down and extra payments':'custom signed terms'}</p>
  {!customer&&<details><summary>Original terms · {t.reference}</summary><p>{t.original}</p><p>Pledged {cash(t.pledged)} {t.pledgeRef}</p>{t.rows?.map(r=><p key={r.reference}>{r.at} · {r.kind} · {cash(r.amount)} · {r.reference}</p>)}</details>}</>}
  <IslandRefund {...{agreement,role,busy,send,verify,demo}}/>
+ {!t.grandfathered&&<IslandDisputes {...{agreement,role,busy,send}}/>}
  {!!tasks?.length&&<form className="stack" onSubmit={async e=>{const form=e.currentTarget,a=data(e);if(await act('islands',{...a,op:'propose',id},'Sent to owner for review.'))form.reset()}}>
  <label className="field">Recommendation<select name="task">{tasks.map(t=><option key={t} value={t}>{initials[t]}</option>)}</select></label><textarea required name="note" aria-label="Recommendation and evidence" maxLength={700} placeholder="Describe the issue and supporting evidence"/><Save busy={busy}>Submit for owner review</Save></form>}
  </section>})}</>}

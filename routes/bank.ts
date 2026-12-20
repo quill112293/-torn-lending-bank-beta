@@ -67,6 +67,11 @@ async function POST(req:Request){try{const u=await identity(req),a=await body(re
   else verifiedTradeId=verifyClaimedTradeDescription(s,u.torn_id,a.payload,trades);
  }
  let verified=null;
+ if(a.action==='islands'&&a.payload?.op==='reviewDispute'&&role(s,u.torn_id)==='owner'){
+  const property=s.islands?.inventory.find(item=>item.id===a.payload.id&&item.owner===u.torn_id);
+  const dispute=property&&s.islands.contracts.find(item=>item.id===property.id)?.disputes?.find(item=>item.id===a.payload.disputeId);
+  if(dispute?.status!=='open'&&dispute?.decisions.some(item=>item.round===a.payload.round))return response(view(s,await withOwnFaction(s,u)));
+ }
  if(a.action==='islands'&&['verifyInitialPayment','verifyExtraPayment'].includes(a.payload?.op)){
   verified={islandPayment:await getIslandPaymentProof(server,s,u.torn_id,a.payload)};
   delete a.payload.key;

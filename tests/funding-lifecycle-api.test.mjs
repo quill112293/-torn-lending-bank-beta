@@ -27,6 +27,71 @@ async function call(env,path,body,session=token){
 }
 const persisted=env=>JSON.parse(env.DB.sqlite.prepare('SELECT data FROM bank_state WHERE id=?').get('main').data);
 
+test('the Worker corrects a $100M credit to $10M once, restores $90M due, and protects the reopened agreement',async t=>{
+ const now=Date.UTC(2026,11,19,20),stamp=new Date(now).toISOString(),customerSession='b'.repeat(64);
+ t.mock.timers.enable({apis:['Date'],now});
+ const env=await fixture(),sqlite=env.DB.sqlite;
+ sqlite.prepare('INSERT INTO allowed_members(torn_id,created_at,created_by) VALUES(?,?,?)').run(borrower,stamp,owner);
+ sqlite.prepare('INSERT INTO identities(id,torn_id,name,profile,verified_at) VALUES(?,?,?,?,?)').run('torn:'+borrower,borrower,'Customer','{}',stamp);
+ sqlite.prepare('INSERT INTO sessions(token_hash,torn_id,expires_at) VALUES(?,?,0)').run(await digest(customerSession),borrower);
+ const state=applyAction(persisted(env),owner,'islands',{op:'register',id:'248',name:'Seaside',cost:200e6,owned:true});
+ state.islands.inventory[0].status='assigned';
+ const reference='torn-api-trade:91500',transferAfter='2026-12-01T00:00:00.000Z';
+ const payment={reference,kind:'extra',amount:100e6,purchaseCredit:100e6,newRefundable:50e6,completedAt:'2026-11-29T00:00:00.000Z'};
+ state.islands.contracts.push({id:'248',customer:borrower,status:'paid_in_full',transferAfter,signature:{by:borrower,at:'2026-10-01T00:00:00.000Z'},
+  payments:[payment],terms:{grandfathered:false,reference:'agreement-248',price:200e6,down:50e6,regular:50e6,extra:100e6,
+    refund:50,installment:50e6,days:50,policy:{graceHours:24,appeals:1}}});
+ sqlite.prepare('UPDATE bank_state SET data=? WHERE id=?').run(JSON.stringify(state),'main');
+ const act=(payload,requestId,session=token,revision=persisted(env).revision)=>call(env,'bank',{action:'islands',payload:{id:'248',...payload},requestId,revision},session);
+ const open={op:'openDispute',kind:'payment',reference,evidence:'The receipt shows a $10M extra payment.'};
+ const opened=await act(open,'dispute-open',customerSession);
+ assert.equal(opened.status,200,opened.data.error);
+ const reviewCase=opened.data.state.islands.contracts[0].disputes[0];
+ assert.equal(opened.data.state.islands.contracts[0].protectedAmount,100e6);
+ const duplicate=await act(open,'dispute-open-again',customerSession);
+ assert.equal(duplicate.status,400);
+ const handover=await act({op:'verifyHandover'},'dispute-handover');
+ assert.equal(handover.status,400);
+ assert.match(handover.data.error,/open payment dispute/);
+ const review={op:'reviewDispute',disputeId:reviewCase.id,round:0,decision:'upheld',amount:10e6,evidence:'The completed Torn receipt confirmed $10M.'};
+ const denied=await act(review,'dispute-borrower-cannot-review',customerSession);
+ assert.equal(denied.status,400);
+ const before=persisted(env);
+ const result=await act(review,'dispute-correct');
+ assert.equal(result.status,200,result.data.error);
+ const after=persisted(env),agreement=after.islands.contracts[0];
+ assert.equal(after.revision,before.revision+1);
+ assert.equal(agreement.status,'active');
+ assert.equal(agreement.nextDueAt,transferAfter);
+ assert.equal(agreement.terms.extra,10e6);
+ assert.equal(result.data.state.islands.contracts[0].balances.purchase,90e6);
+ assert.equal(result.data.state.islands.contracts[0].balances.refundable,30e6);
+ assert.deepEqual(agreement.payments,[payment]);
+ assert.equal(agreement.adjustments.length,1);
+ assert.equal(agreement.adjustments[0].purchaseAfter,90e6);
+ assert.equal(agreement.disputes[0].protectedUntil,'2026-12-20T20:00:00.000Z');
+ assert.deepEqual(after.ledger,before.ledger);
+ assert.equal(after.islands.history.filter(entry=>entry.op==='reviewDispute').length,1);
+ for(const [requestId,revision,status] of [
+  ['dispute-correct',before.revision,200],['dispute-stale',before.revision,409],['dispute-new-retry',after.revision,200]
+ ]){
+  assert.equal((await act(review,requestId,token,revision)).status,status);
+  assert.deepEqual(persisted(env),after);
+ }
+ const noChange=await act({op:'appealDispute',disputeId:reviewCase.id,evidence:open.evidence},'dispute-appeal-duplicate',customerSession);
+ assert.equal(noChange.status,400);
+ const appeal=await act({op:'appealDispute',disputeId:reviewCase.id,evidence:'Additional reference from Torn support'},'dispute-appeal',customerSession);
+ assert.equal(appeal.status,200,appeal.data.error);
+ assert.equal((await act(review,'dispute-old-round')).status,400);
+ const dismissed=await act({...review,round:1,decision:'dismissed',evidence:'The additional reference did not change the verified amount.'},'dispute-appeal-decision');
+ assert.equal(dismissed.status,200,dismissed.data.error);
+ assert.equal(dismissed.data.state.islands.contracts[0].balances.purchase,90e6);
+ assert.equal(dismissed.data.state.islands.contracts[0].protectedAmount,90e6);
+ const secondAppeal=await act({op:'appealDispute',disputeId:reviewCase.id,evidence:'Third reference'},'dispute-second-appeal',customerSession);
+ assert.equal(secondAppeal.status,400);
+ assert.equal((await act(open,'dispute-new-case-after-decision',customerSession)).status,400);
+});
+
 test('the Worker verifies the approved refund customer and amount and records a canonical Torn receipt once',async t=>{
  const now=Date.UTC(2026,11,19,20),stamp=new Date(now).toISOString();
  t.mock.timers.enable({apis:['Date'],now});

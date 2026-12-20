@@ -65,7 +65,8 @@ export default function IslandRefund({agreement,role,busy,send,verify,demo}) {
         </form>
       </details>
     </>}
-    {status==='approved'&&owner&&<div className="stack">
+    {status==='approved'&&!!quote.blockers.length&&<ul>{quote.blockers.map(blocker=><li key={blocker}>{blocker}</li>)}</ul>}
+    {status==='approved'&&owner&&!quote.blockers.length&&<div className="stack">
       <p>Send a cash-only trade of <strong>{cash(quote.amount)}</strong> to customer <strong>{customer}</strong>. Enter <strong>{refund.id}</strong> as the exact Torn trade description.</p>
       {!demo&&<form className="stack" onSubmit={event=>verify({op:'verifyRefund',id,refundId:refund.id,tradeId:formData(event).tradeId})}>
         <label className="field">Completed Torn trade ID<input required name="tradeId" inputMode="numeric" pattern="[1-9][0-9]{0,15}"/></label>

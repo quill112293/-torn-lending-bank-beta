@@ -1,4 +1,4 @@
-# Private Islands in beta.107
+# Private Islands in beta.108
 
 The beta Worker and client use the existing bank endpoint and revision checks. Beta.102 adds customer applications and signing without a separate database migration.
 
@@ -55,4 +55,10 @@ The beta Worker and client use the existing bank endpoint and revision checks. B
 4. Send the exact authorized amount as a cash-only Torn trade to the customer, using the displayed refund reference. Verify the completed trade from the agreement. The refund uses its own receipt record. The agreement closes immediately at approval if no payout is due.
 5. The closed agreement retains its payment and refund history. The property stays out of available inventory. VIP-PI eligibility earned through the first verified rental remains in place.
 
-The full dispute and appeals workflow is a later stage.
+## Disputes, corrections and appeals
+
+- Customers and staff with access to that customer and the Disputes permission can submit evidence against a confirmed payment or report a missing Torn receipt. Only the owner records a decision. For a missing payment, verify it through the usual agreement flow before linking it to the case.
+- A correction preserves the verified entry and records what changed in the purchase balance and refundable value. It can reopen a paid-off agreement when a balance is restored. The rental duration and original receipt stay on record. Changes to the allocation of previously applied recovery and changes after payout or transfer require separate owner reconciliation.
+- An open dispute holds the affected amount and blocks handover and refund verification. The due date for other payments stays in effect. The case shows a separate protection deadline after review when a disputed amount remains due. The beta records amount-specific protection for review. It does not assess automatic island penalties.
+- If a correction leaves a pledge undersecured, review the shortfall and the recorded resolution deadline. New lending is on hold until the pledge is covered or adjusted. Staff should review existing collateral through the loan’s normal controls.
+- Customers can appeal with new evidence using the signed default limit. Further appeals require an owner decision. The owner must review the current appeal before any further corrections can apply.

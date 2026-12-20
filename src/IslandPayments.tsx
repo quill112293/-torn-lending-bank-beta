@@ -1,4 +1,5 @@
 import IslandEquity from './IslandEquity';
+import {effectiveIslandPayment} from '../lib/island-dispute-status.js';
 import React from 'react';
 import IslandCatchUp from './IslandCatchUp';
 import {PaymentPreview} from './IslandApplications';
@@ -111,7 +112,8 @@ export default function IslandPayments({agreement,role,busy,send,verify,demo,loa
       {payments.map(payment=><div key={payment.reference}>
         <p>{labels[payment.kind]} · {cash(payment.amount)} · {tornTime(payment.completedAt)}</p>
         <p>{payment.source} · {payment.reference}</p>
-        {payment.kind==='extra'&&<p>Purchase credit {cash(payment.purchaseCredit)} · Recovery restored {cash((payment.recoveryCredit||[]).reduce((total,item)=>total+item.amount,0))} · New refundable value {cash(payment.newRefundable)}</p>}
+        {effectiveIslandPayment(agreement,payment)!==payment.amount&&<p>Corrected amount {cash(effectiveIslandPayment(agreement,payment))}.</p>}
+        {payment.kind==='extra'&&<p>{effectiveIslandPayment(agreement,payment)!==payment.amount?'Original allocation · ':''}Purchase credit {cash(payment.purchaseCredit)} · Recovery restored {cash((payment.recoveryCredit||[]).reduce((total,item)=>total+item.amount,0))} · New refundable value {cash(payment.newRefundable)}</p>}
       </div>)}
     </details>}
     <details><summary>Signed payment plan</summary>

@@ -198,3 +198,43 @@ test('the owner sees the approved refund amount and can verify a completed payou
   assert.equal(button('Verify Torn refund payout'),undefined);
  }finally{if(root)await act(async()=>root.unmount());close();}
 });
+
+test('the owner records a payment correction from Agreements and sees the original receipt and revised balance',async()=>{
+ const {close}=setupDom();let root;
+ try {
+  let state=TB.seed(TB.newState());
+  const user={id:state.actorId,name:'Owner',profile:{networth:1e9}},customer='9000001',reference='torn-api-trade:2233';
+  const at='2026-01-01T20:00:00.000Z';
+  state=applyAction(state,user.id,'islands',{op:'register',id:'248',name:'Seaside',cost:200e6,owned:true});
+  state.islands.inventory[0].status='assigned';
+  state.islands.contracts.push({id:'248',customer,status:'paid_in_full',signature:{by:customer,at},transferAfter:at,
+    payments:[{kind:'extra',reference,amount:100e6,purchaseCredit:100e6,newRefundable:50e6,completedAt:at}],
+    terms:{grandfathered:false,price:200e6,downRequired:50e6,down:50e6,regular:50e6,extra:100e6,refund:50,installment:50e6,days:50,
+      ...islandPaymentPlan(200e6,50e6,50e6,50)}});
+  state=applyAction(state,customer,'islands',{op:'openDispute',id:'248',kind:'payment',reference,evidence:'The Torn receipt shows ten million.'});
+  const transport={ready:Promise.resolve(),getSavedKey:()=>'',canRestore:()=>true,hasSession:()=>true,notice:()=>'',diagnostics:()=>({}),request:async(path,body)=>{
+   assert.equal(path,'bank');
+   if(body)state=applyAction(state,user.id,body.action,body.payload);
+   return {...project(state,user.id),user};
+  }};
+  await act(async()=>{root=mount(document.getElementById('root'),{transport,bankOrigin:'https://bank.example',keyRole:'Lender',active:false,native:false});});
+  const click=async el=>act(async()=>{assert.ok(el);el.click();});
+  const button=label=>[...document.querySelectorAll('main button')].find(el=>el.textContent===label);
+  await click(document.querySelector('[data-bank-tab="Private Islands"]'));
+  await click(button('Agreements'));
+  const main=document.querySelector('main');
+  assert.match(main.textContent,/Resolve the open payment dispute before handover/);
+  assert.equal(button('Verify Torn ownership and close agreement'),undefined);
+  const review=button('Record dispute decision').form;
+  await act(async()=>{
+   review.elements.decision.value='upheld';
+   review.elements.decision.dispatchEvent(new window.Event('change',{bubbles:true}));
+  });
+  review.elements.amount.value='10000000';
+  review.elements.evidence.value='Confirmed the $10M in Torn.';
+  await click(button('Record dispute decision'));
+  assert.match(main.textContent,/Payment \$100,000,000 to \$10,000,000/);
+  assert.match(main.textContent,/Purchase balance \$0 to \$90,000,000/);
+  assert.equal(state.islands.contracts[0].payments[0].amount,100e6);
+ }finally{if(root)await act(async()=>root.unmount());close();}
+});

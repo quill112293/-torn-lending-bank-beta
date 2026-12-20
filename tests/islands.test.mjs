@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import TB from '../lib/engine.js';
 import {quoteIsland,islandDefaults} from '../lib/islands.js';
+import {manualLendingHold} from '../lib/loan-terms.js';
 import {applyAction,project} from '../lib/operations.js';
 
 const owner='3542697',staff='9000102',one='9000001',two='9000002';
@@ -14,6 +15,45 @@ const terms={op:'import',id:'123',customer:one,reference:'Original-123',price:16
   installment:100000000,days:100,refund:50,basis:'all',original:'Private loan setoff first',confirm:true};
 const grant={op:'access',staff,enabled:true,defaults:[],customers:{[one]:['payments']}};
 const imported=()=>run(run(fresh(),listing),terms);
+test('a refund-value correction holds new funding until an undersecured pledge is resolved',async t=>{
+ const now=Date.UTC(2026,11,19,20);
+ t.mock.timers.enable({apis:['Date'],now});
+ const s=run(fresh(),listing),loan=s.loans[0],reference='torn-api-trade:1122';
+ s.islands.inventory[0].status='assigned';
+ s.islands.contracts.push({id:'123',customer:one,status:'active',nextDueAt:'2026-12-31T00:00:00.000Z',
+   payments:[{kind:'extra',reference,amount:100e6,purchaseCredit:100e6,completedAt:'2026-12-01T00:00:00.000Z'}],
+   terms:{price:500e6,down:50e6,regular:50e6,extra:100e6,refund:50,installment:50e6,days:50,grandfathered:false},
+   pledge:{loanId:loan.id,amount:50e6}});
+ const reported=run(s,{op:'openDispute',id:'123',kind:'payment',reference,evidence:'The receipt shows ten million.'},one);
+ const item=reported.islands.contracts[0].disputes[0];
+ const review={op:'reviewDispute',id:'123',disputeId:item.id,round:0,decision:'upheld',amount:10e6,evidence:'Reviewed the completed Torn receipt.'};
+ assert.throws(()=>run(reported,review),/date and time/);
+ const fixed=run(reported,{...review,resolveBy:'2026-12-21T20:00'});
+ const view=get(fixed,one).contracts[0];
+ assert.equal(view.balances.collateralShortfall,20e6);
+ assert.equal(view.correctionResolution.due,'2026-12-21T20:00:00.000Z');
+ assert.equal(view.balances.pledged,50e6);
+ assert.match(manualLendingHold(fixed,{borrowerId:one},TB.today()),/island collateral shortfall/);
+ assert.deepEqual(fixed.loans,reported.loans);
+});
+
+test('a missing payment dispute can only be upheld against a verified matching amount and date',()=>{
+ const s=run(fresh(),listing);
+ s.islands.inventory[0].status='assigned';
+ s.islands.contracts.push({id:'123',customer:one,status:'active',payments:[],
+   terms:{price:200e6,down:100e6,regular:50e6,extra:0,refund:50,grandfathered:false}});
+ const requested=run(s,{op:'openDispute',id:'123',kind:'missing',reference:'44335',date:'2026-01-01',
+   amount:50e6,evidence:'A receipt was never credited.'},one);
+ const contract=requested.islands.contracts[0],item=contract.disputes[0];
+ const review={op:'reviewDispute',id:'123',disputeId:item.id,decision:'upheld',round:0,receipt:'torn-api-trade:44335',evidence:'Matched in Torn.'};
+ assert.throws(()=>run(requested,review),/Verify the missing payment/);
+ contract.payments.push({kind:'extra',reference:review.receipt,amount:50e6,completedAt:'2026-01-01T13:30:00.000Z'});
+ contract.terms.extra=50e6;
+ const matched=run(requested,review);
+ assert.equal(matched.islands.contracts[0].disputes[0].decisions[0].receipt,review.receipt);
+ assert.equal(matched.islands.contracts[0].terms.extra,50e6);
+ assert.equal(matched.islands.contracts[0].adjustments,undefined);
+});
 test('islands do not require migrating old bank data, change lending rules or expose private listings',()=>{
  const s=fresh(),n=run(s,listing);
  assert.equal(s.islands,undefined);
