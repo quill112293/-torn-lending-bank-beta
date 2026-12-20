@@ -1,4 +1,4 @@
-# Private Islands in beta.108
+# Private Islands in beta.109
 
 The beta Worker and client use the existing bank endpoint and revision checks. Beta.102 adds customer applications and signing without a separate database migration.
 
@@ -28,6 +28,7 @@ The beta Worker and client use the existing bank endpoint and revision checks. B
 ## Renewals and catch-up offers
 
 - Verify the current renewal in the agreement. The Torn owner log check accepts initial rents and extensions for a renewal. A receipt must match the current period, and a used receipt cannot be applied again. Early extensions add time from the current due date. Later rentals use the verified acceptance time.
+- The log search starts after the last verified rental. An extra payment entered before the renewal is verified leaves the renewal search window and rental due date intact.
 - After the due date, customers enter a seven-day grace period and may request their usual rental, another duration or a custom arrangement. The owner can approve only after the offer is available in Torn, or they can decline with a reason. The offer uses the configured acceptance window and the remaining payment deadline unless the owner extends it.
 - A timely acceptance reported for review remains protected while the evidence is checked. A qualifying pending catch-up request protects the deadline once per period. If declined after the deadline, the configured review grace applies. Expirations count toward the limit and the owner may allow another request. Billing penalties and cancellations require owner review.
 - Signed grandfathered imports retain their original terms and opening payment history. The automated renewal flow applies to agreements activated by verified first payments.

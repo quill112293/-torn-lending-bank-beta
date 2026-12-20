@@ -27,6 +27,80 @@ async function call(env,path,body,session=token){
 }
 const persisted=env=>JSON.parse(env.DB.sqlite.prepare('SELECT data FROM bank_state WHERE id=?').get('main').data);
 
+for(const postingOrder of ['renewal first','extra payment first']){
+ test('an early renewal and a later extra payment each post once with '+postingOrder,async t=>{
+  const day=86400000,firstAt=Date.UTC(2026,10,1,15),dueAt=firstAt+50*day;
+  const renewalAt=dueAt-2*day,extraAt=dueAt-day;
+  t.mock.timers.enable({apis:['Date'],now:renewalAt});
+  const env=await fixture(),key='MockOwnerKey0001',id='248';
+  const period=new Date(dueAt).toISOString();
+  const state=applyAction(persisted(env),owner,'islands',{op:'register',id,name:'Seaside',cost:500e6,owned:true});
+  state.islands.inventory[0].status='assigned';
+  state.islands.contracts.push({id,customer:borrower,status:'active',nextDueAt:period,
+   signature:{by:borrower,at:new Date(firstAt-day).toISOString()},
+   terms:{grandfathered:false,price:505e6,down:30e6,regular:50e6,extra:0,refund:50,installment:50e6,days:50,reference:'test-agreement'},
+   payments:[{kind:'firstRental',amount:50e6,days:50,reference:'torn-owner-rental:first',completedAt:new Date(firstAt).toISOString()}]});
+  env.DB.sqlite.prepare('UPDATE bank_state SET data=? WHERE id=?').run(JSON.stringify(state),'main');
+  const submit=(payload,requestId,revision=persisted(env).revision)=>call(env,'bank',{action:'islands',payload:{id,...payload},requestId,revision});
+  const contract=()=>persisted(env).islands.contracts[0];
+  const renewal={op:'verifyInitialPayment',kind:'renewal',period,key};
+  let tradeDescription,logRequests=0;
+  t.mock.method(globalThis,'fetch',async(url,options)=>{
+   assert.equal(options.headers.Authorization,'ApiKey '+key);
+   if(url.pathname==='/v2/user/basic')return Response.json({profile:{id:Number(owner)}});
+   if(url.pathname==='/v2/user/log'){
+    logRequests++;
+    const log={id:'early-extension',timestamp:renewalAt/1000,details:{id:5943},
+     data:{property_id:Number(id),user_id:Number(borrower),rent:50e6,days:50}};
+    const from=Number(url.searchParams.get('from'));
+    return Response.json({log:log.timestamp>=from?[log]:[],_metadata:{}});
+   }
+   assert.equal(url.pathname,'/v2/user/94001/trade');
+   return Response.json({trade:{id:94001,description:tradeDescription,completed_at:extraAt/1000,
+    user:{id:Number(owner)},trader:{id:Number(borrower)},
+    items:[{type:'Money',user_id:Number(borrower),details:{amount:20e6}}]}});
+  });
+  async function verifyRenewal(){
+   const revision=persisted(env).revision;
+   const posted=await submit(renewal,'renewal');
+   assert.equal(posted.status,200,posted.data.error);
+   const saved=contract(),checks=logRequests;
+   assert.equal(saved.terms.regular,100e6);
+   assert.equal(Date.parse(saved.nextDueAt),dueAt+50*day);
+   assert.equal((await submit(renewal,'renewal',revision)).status,200);
+   assert.equal((await submit(renewal,'fresh-renewal-retry')).status,200);
+   assert.equal(logRequests,checks);
+   assert.deepEqual(contract(),saved);
+  }
+  async function verifyExtra(){
+   t.mock.timers.setTime(extraAt);
+   const before=contract();
+   const prepared=await submit({op:'requestExtra',amount:20e6},'prepare-extra');
+   assert.equal(prepared.status,200,prepared.data.error);
+   tradeDescription=contract().extraRequests[0].id;
+   const posted=await submit({op:'verifyExtraPayment',intentId:tradeDescription,tradeId:'94001',key},'extra');
+   assert.equal(posted.status,200,posted.data.error);
+   assert.equal(contract().nextDueAt,before.nextDueAt);
+  }
+  if(postingOrder==='renewal first'){
+   await verifyRenewal();
+   await verifyExtra();
+  }else{
+   await verifyExtra();
+   await verifyRenewal();
+  }
+  const saved=contract();
+  assert.equal((await submit({...renewal,period:saved.nextDueAt},'reuse-next-period')).status,400);
+  assert.deepEqual(contract(),saved);
+  assert.equal(saved.terms.extra,20e6);
+  assert.equal(saved.terms.regular,100e6);
+  assert.equal(saved.terms.price-saved.terms.down-saved.terms.regular-saved.terms.extra,355e6);
+  assert.equal(Date.parse(saved.nextDueAt),dueAt+50*day);
+  assert.equal(saved.payments.filter(item=>item.reference==='torn-owner-rental:early-extension').length,1);
+  assert.equal(saved.payments.filter(item=>item.reference==='torn-api-trade:94001').length,1);
+ });
+}
+
 test('the Worker corrects a $100M credit to $10M once, restores $90M due, and protects the reopened agreement',async t=>{
  const now=Date.UTC(2026,11,19,20),stamp=new Date(now).toISOString(),customerSession='b'.repeat(64);
  t.mock.timers.enable({apis:['Date'],now});
