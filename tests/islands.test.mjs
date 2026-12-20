@@ -41,6 +41,22 @@ test('original terms, payments and pledge stay locked across pricing changes',()
  assert.throws(()=>run(n,{op:'settings',settings:{...islandDefaults,markup:-1}}));
  assert.throws(()=>applyAction(n,owner,'resetBank',{confirm:'1234'}));
 });
+test('a grandfathered refund records the owner’s original calculation and requires pledge reconciliation',()=>{
+ const original=imported();
+ const requested=run(original,{op:'requestRefund',id:'123',note:'Review original cancellation terms'},one);
+ const approve={op:'approveRefund',id:'123',checked:true,amount:250e6,note:'Apply the signed loan setoff before calculating 50% of the remaining paid amount.'};
+ assert.throws(()=>run(requested,approve),/recorded pledge/);
+ const granted=run(requested,{...grant,customers:{[one]:['refunds']}});
+ const proposed=run(granted,{op:'propose',id:'123',task:'refunds',note:'Reviewed original loan setoff.'},staff);
+ assert.throws(()=>run(proposed,{...approve,legacyPledgeResolved:true},staff),/outside your permissions/);
+ const approved=run(proposed,{...approve,legacyPledgeResolved:true});
+ const agreement=get(approved,owner).contracts[0];
+ assert.deepEqual(agreement.terms,original.islands.contracts[0].terms);
+ assert.equal(agreement.refund.quote.amount,250e6);
+ assert.equal(agreement.refund.status,'approved');
+ assert.equal(agreement.status,'refund_pending');
+ assert.equal(get(approved,one).contracts[0].refund.quote.amount,250e6);
+});
 test('invalid imports cannot create balances or duplicate a reference',()=>{
  const s=run(fresh(),listing);
  for(const change of [{confirm:false},{price:1},{start:'2026-02-30'},{regular:-1},{pledgeRef:''},{customer:'not-a-user'},{days:0},{extra:1.1}]){

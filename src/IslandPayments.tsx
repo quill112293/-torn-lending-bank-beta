@@ -23,23 +23,25 @@ export default function IslandPayments({agreement,role,busy,send,verify,demo,loa
   const period=renewal?.period;
   const paidInFull=status==='paid_in_full';
   const transferred=status==='transferred';
+  const refundPending=status==='refund_pending';
+  const cancelled=status==='cancelled';
   const ready=status==='active';
   const kind=ready?'renewal':downDue>0?'down':'firstRental';
   const amount=renewal?.offered?.amount??terms.installment;
   const days=renewal?.offered?.days??terms.days;
-  const canPay=!paidInFull&&!transferred&&(!ready||!!renewal&&(renewal.remaining>=amount||renewal.hasApprovedOffer));
+  const canPay=status==='awaiting_first_payment'||ready&&!!renewal&&(renewal.remaining>=amount||renewal.hasApprovedOffer);
   const pending=reports.find(report=>report.kind===kind&&report.period===period&&report.status==='pending');
 
   return <>
     <h3>Rent-to-own agreement · Property #{id}{!borrower && <> · Customer {customer}</>}</h3>
-    <p><strong>{transferred?'Completed · ownership verified in Torn':paidInFull?'Paid in full · transfer pending':ready?'Active · first rental verified':'Awaiting first verified payment'}</strong></p>
+    <p><strong>{cancelled?'Cancelled':refundPending?'Cancellation approved · refund pending':transferred?'Completed · ownership verified in Torn':paidInFull?'Paid in full · transfer pending':ready?'Active · first rental verified':'Awaiting first verified payment'}</strong></p>
     <dl>
       <dt>Purchase balance remaining</dt><dd>{cash(terms.price - terms.down - terms.regular - terms.extra)}</dd>
       <dt>Down payment verified</dt><dd>{cash(terms.down)}</dd>
       <dt>Rental payments verified</dt><dd>{cash(terms.regular)}</dd>
       {ready && nextDueAt && <><dt>Next payment due</dt><dd>{tornTime(nextDueAt)}</dd></>}
     </dl>
-    {(ready||paidInFull||transferred)&&<p>Permanent VIP-PI eligibility earned. Your usual lending rules apply to each loan application.</p>}
+    {(ready||paidInFull||transferred||((cancelled||refundPending)&&payments.some(payment=>payment.kind==='firstRental')))&&<p>Permanent VIP-PI eligibility earned. Your usual lending rules apply to each loan application.</p>}
     {paidInFull&&<section className="stack">
       <h4>Island handover</h4>
       {(transferAfter||nextDueAt)&&<p>Recorded Torn rental ends {tornTime(transferAfter||nextDueAt)}.</p>}
@@ -96,7 +98,7 @@ export default function IslandPayments({agreement,role,busy,send,verify,demo,loa
       {reports.map(report=><div className="stack" key={report.id}>
         <p>{labels[report.kind]} · {report.status} · {tornTime(report.at)}</p>
         {report.evidence && <p>{report.evidence}</p>}{report.response && <p>{report.response}</p>}
-        {owner && !transferred && report.status==='pending' && <form className="stack" onSubmit={event=>submit(event,fields=>send({
+        {owner && !transferred && !cancelled && !refundPending && report.status==='pending' && <form className="stack" onSubmit={event=>submit(event,fields=>send({
           op:'returnPaymentReport',id,kind:report.kind,period:report.period,reportId:report.id,evidence:fields.evidence
         }))}>
           <label className="field">Reason or evidence needed<textarea required maxLength={700} name="evidence"/></label>

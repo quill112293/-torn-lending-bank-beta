@@ -2,6 +2,7 @@ import {allLoanRecords} from '../lib/funding-lifecycle.js';
 import React,{useState} from 'react';
 import IslandApplications,{IslandApplicationForm} from './IslandApplications';
 import IslandPayments from './IslandPayments';
+import IslandRefund from './IslandRefund';
 import {islandNotice,islandTasks,quoteIsland} from '../lib/islands.js';
 
 const cash=n=>'$'+n.toLocaleString('en-US');
@@ -77,7 +78,7 @@ export default function Islands({state,role,act,busy,verify,demo}){
  <section className="card stack"><h2>{customer?'Available islands':'Island inventory'} · {db.inventory.length}</h2>
  {!db.inventory.length&&<p className="muted">No properties {customer?'listed':'registered'} yet.</p>}
  {db.inventory.map(p=>{const q=customer?p:quoteIsland(p.cost,db.settings);return <div className="card" key={p.id}><strong>{p.name} · #{p.id}</strong>
- {p.status==='transferred'?<p>Transferred · Customer {p.transferredTo}</p>:p.status==='assigned'?<p>Assigned · see original agreement</p>:<><p>{owner&&(p.reserved?'Reserved for signing':p.status)+' · '}{cash(q.price)} · {cash(q.deposit)} minimum down</p>
+ {p.status==='cancelled'?<p>Cancellation recorded · see original agreement</p>:p.status==='transferred'?<p>Transferred · Customer {p.transferredTo}</p>:p.status==='assigned'?<p>Assigned · see original agreement</p>:<><p>{owner&&(p.reserved?'Reserved for signing':p.status)+' · '}{cash(q.price)} · {cash(q.deposit)} minimum down</p>
  {owner&&<button className="secondary" disabled={busy||p.reserved} onClick={()=>send({op:'listing',id:p.id,status:p.status==='listed'?'private':'listed'})}>{p.status==='listed'?'Make private':'List in beta'}</button>}
  {customer&&<button className="secondary" onClick={()=>select(p.id)}>Apply for {p.name}</button>}</>}</div>})}</section>
  {property&&<IslandApplicationForm key={property.id+':'+property.price+':'+property.deposit} {...{property,send,busy}}/>}
@@ -100,6 +101,7 @@ export default function Islands({state,role,act,busy,verify,demo}){
  <p>{cash(t.installment)} per {t.days} days · Started {t.start} · Due at import {t.due}</p>
  <p>Original refund {t.refund}% · {t.basis==='all'?'all paid after applicable deductions':t.basis==='down-extra'?'down and extra payments':'custom signed terms'}</p>
  {!customer&&<details><summary>Original terms · {t.reference}</summary><p>{t.original}</p><p>Pledged {cash(t.pledged)} {t.pledgeRef}</p>{t.rows?.map(r=><p key={r.reference}>{r.at} · {r.kind} · {cash(r.amount)} · {r.reference}</p>)}</details>}</>}
+ <IslandRefund {...{agreement,role,busy,send,verify,demo}}/>
  {!!tasks?.length&&<form className="stack" onSubmit={async e=>{const form=e.currentTarget,a=data(e);if(await act('islands',{...a,op:'propose',id},'Sent to owner for review.'))form.reset()}}>
  <label className="field">Recommendation<select name="task">{tasks.map(t=><option key={t} value={t}>{initials[t]}</option>)}</select></label><textarea required name="note" aria-label="Recommendation and evidence" maxLength={700} placeholder="Describe the issue and supporting evidence"/><Save busy={busy}>Submit for owner review</Save></form>}
  </section>})}</>}

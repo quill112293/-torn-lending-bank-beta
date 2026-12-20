@@ -27,6 +27,94 @@ async function call(env,path,body,session=token){
 }
 const persisted=env=>JSON.parse(env.DB.sqlite.prepare('SELECT data FROM bank_state WHERE id=?').get('main').data);
 
+test('the Worker verifies the approved refund customer and amount and records a canonical Torn receipt once',async t=>{
+ const now=Date.UTC(2026,11,19,20),stamp=new Date(now).toISOString();
+ t.mock.timers.enable({apis:['Date'],now});
+ const env=await fixture(),sqlite=env.DB.sqlite,customerSession='b'.repeat(64),key='MockOwnerKey0001';
+ sqlite.prepare('INSERT INTO allowed_members(torn_id,created_at,created_by) VALUES(?,?,?)').run(borrower,stamp,owner);
+ sqlite.prepare('INSERT INTO identities(id,torn_id,name,profile,verified_at) VALUES(?,?,?,?,?)').run('torn:'+borrower,borrower,'Customer','{}',stamp);
+ sqlite.prepare('INSERT INTO sessions(token_hash,torn_id,expires_at) VALUES(?,?,0)').run(await digest(customerSession),borrower);
+ const signedState=applyAction(persisted(env),owner,'islands',{op:'register',id:'248',name:'Seaside',cost:1678e6,owned:true});
+ signedState.islands.inventory[0].status='assigned';
+ signedState.islands.contracts.push({id:'248',customer:borrower,status:'active',nextDueAt:'2026-12-01T00:00:00.000Z',
+  signature:{by:borrower,at:'2026-10-01T00:00:00.000Z'},recovery:{balance:65e6},
+  terms:{grandfathered:false,reference:'original-248',price:1694780000,down:130e6,regular:50e6,extra:35e6,refund:50,installment:50e6,days:50}});
+ sqlite.prepare('UPDATE bank_state SET data=? WHERE id=?').run(JSON.stringify(signedState),'main');
+ const act=(payload,requestId,session=token,revision=persisted(env).revision)=>call(env,'bank',{action:'islands',payload:{id:'248',...payload},requestId,revision},session);
+ const requested=await act({op:'requestRefund',note:'Cancel the agreement and review the refund'},'refund-request',customerSession);
+ assert.equal(requested.status,200,requested.data.error);
+ assert.deepEqual(requested.data.state.islands.contracts[0].refundQuote,{legacy:false,pledged:0,blockers:[],gross:82.5e6,recovery:65e6,amount:17.5e6});
+ const approval={op:'approveRefund',amount:17.5e6,note:'Reviewed all Torn payments and the expired rental',checked:true};
+ assert.equal((await act(approval,'refund-borrower-cannot-approve',customerSession)).status,400);
+ const badQuote=await act({...approval,amount:82.5e6},'refund-invalid-quote');
+ assert.equal(badQuote.status,400);
+ assert.match(badQuote.data.error,/amount changed/);
+ const approved=await act(approval,'refund-approve');
+ assert.equal(approved.status,200,approved.data.error);
+ const refund=approved.data.state.islands.contracts[0].refund;
+ assert.equal(refund.status,'approved');
+ assert.equal(approved.data.state.islands.contracts[0].recovery.balance,0);
+ const lateRental=await act({op:'recordRentalManually',kind:'firstRental'},'refund-payment-locked');
+ assert.equal(lateRental.status,400);
+ assert.match(lateRental.data.error,/closed to new payments/);
+ const verify={op:'verifyRefund',refundId:refund.id,tradeId:'80001',key};
+ let counterparty=borrower,amount=17.5e6,reads=0;
+ t.mock.method(globalThis,'fetch',async(url,options)=>{
+  assert.equal(options.headers.Authorization,'ApiKey '+key);
+  if(url.pathname==='/v2/user/basic')return Response.json({profile:{id:Number(owner)}});
+  assert.ok(['/v2/user/80001/trade','/v2/user/81001/trade','/v2/user/81002/trade'].includes(url.pathname));
+  reads++;
+  return Response.json({trade:{id:url.pathname==='/v2/user/81002/trade'?81002:81001,
+    description:refund.id,completed_at:now/1000,user:{id:Number(counterparty)},trader:{id:Number(owner)},
+    items:[{type:'Money',user_id:Number(owner),details:{amount}}]}});
+ });
+ const synced=await call(env,'trades',{key,tradeId:'80001'});
+ assert.equal(synced.status,200,synced.data.error);
+ assert.match(synced.data.results[0].result,/Private Islands agreement/);
+ const held=await act({op:'holdRefund',note:'Please check how recovery was deducted'},'refund-hold',customerSession);
+ assert.equal(held.status,200,held.data.error);
+ const paused=await act(verify,'refund-held');
+ assert.equal(paused.status,400);
+ assert.match(paused.data.error,/hold first/);
+ assert.equal(reads,1);
+ const resumed=await act({op:'resumeRefund',note:'Reconciled signed terms and explained the single deduction'},'refund-resume');
+ assert.equal(resumed.status,200,resumed.data.error);
+ const before=persisted(env);
+ counterparty='9000022';
+ const wrongCustomer=await act(verify,'refund-wrong-customer');
+ assert.equal(wrongCustomer.status,400);
+ assert.match(wrongCustomer.data.error,/approved customer/);
+ assert.deepEqual(persisted(env),before);
+ counterparty=borrower;
+ amount=17e6;
+ const wrongAmount=await act(verify,'refund-wrong-amount');
+ assert.equal(wrongAmount.status,400);
+ assert.match(wrongAmount.data.error,/exact approved refund amount/);
+ assert.deepEqual(persisted(env),before);
+ amount=17.5e6;
+ const paid=await act(verify,'refund-pay');
+ assert.equal(paid.status,200,paid.data.error);
+ const after=persisted(env),finished=after.islands.contracts[0];
+ assert.equal(after.revision,before.revision+1);
+ assert.equal(finished.status,'cancelled');
+ assert.equal(finished.refund.status,'paid');
+ assert.equal(finished.refund.receipt.reference,'torn-api-trade:81001');
+ assert.equal(finished.refund.receipt.amount,17.5e6);
+ assert.equal(after.islands.history.filter(entry=>entry.op==='verifyRefund').length,1);
+ assert.deepEqual(after.ledger,before.ledger);
+ const fresh=await act({...verify,tradeId:'81001'},'refund-retry-alias');
+ assert.equal(fresh.status,200,fresh.data.error);
+ const same=await act(verify,'refund-pay',token,before.revision);
+ assert.equal(same.status,200,same.data.error);
+ assert.equal(reads,4);
+ const other=await act({...verify,tradeId:'81002'},'refund-retry-other');
+ assert.equal(other.status,400);
+ assert.match(other.data.error,/different verified Torn receipt/);
+ assert.deepEqual(persisted(env),after);
+ const receipt=await call(env,'bank',undefined,customerSession);
+ assert.equal(receipt.data.state.islands.contracts[0].refund.receipt.reference,'torn-api-trade:81001');
+});
+
 test('the Worker verifies the exact island and its new owner, then closes the agreement once',async t=>{
  const now=Date.UTC(2026,11,19,20);
  t.mock.timers.enable({apis:['Date'],now});

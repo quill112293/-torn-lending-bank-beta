@@ -1,5 +1,7 @@
 import {getIslandPaymentProof} from '../server/island-payment-proof.js';
 import {islandHandoverContext} from '../lib/island-handover.js';
+import {refundVerificationContext,validateRefundTrade} from '../lib/island-refunds.js';
+import {classifyTrade} from '../lib/trades.js';
 import {findLoanRecord,allLoanRecords} from '../lib/funding-lifecycle.js';
 import {tradeLoanEligible} from '../lib/collateral-trade.js';
 import {createServer} from '../server/context.js';
@@ -81,6 +83,21 @@ async function POST(req:Request){try{const u=await identity(req),a=await body(re
   TB.need(String(property.owner?.id)===contract.customer,'Torn does not list this agreement’s customer as the island owner.');
   TB.need(property.rented_by==null,'Torn still reports an active rental on this island.');
   verified={islandHandover:{propertyId:contract.id,customer:contract.customer,source:'Torn property lookup'}};
+ }
+ if(a.action==='islands'&&a.payload?.op==='verifyRefund'){
+  const context=refundVerificationContext(s,u.torn_id,role(s,u.torn_id),a.payload);
+  const {refund}=context;
+  const lookupId=String(a.payload.tradeId??'').trim();
+  TB.need(/^[1-9]\d{0,15}$/.test(lookupId),'Enter the completed Torn trade ID.');
+  if(refund.status==='paid'&&[refund.receipt.tradeId,refund.receipt.lookupId].includes(lookupId))return response(view(s,await withOwnFaction(s,u)));
+  const {key}=a.payload;
+  delete a.payload.key;
+  await rateLimit('island-refunds:'+u.torn_id,6);
+  await ownKey(key,u.torn_id);
+  const {trade}=await torn(key,'user/'+lookupId+'/trade');
+  const proof=validateRefundTrade(trade,context,classifyTrade(trade,u.torn_id),lookupId,new Date().toISOString());
+  if(!proof)return response(view(s,await withOwnFaction(s,u)));
+  verified={islandRefund:proof};
  }
  if(a.action==='apply'&&role(s,u.torn_id)==='borrower'){
  const p=u.profile;const fresh=Date.now()-Date.parse(p.checkedAt)<24*60*60*1000;

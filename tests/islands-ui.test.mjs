@@ -150,3 +150,51 @@ test('the owner can verify a cleared handover from Agreements and see it closed'
   assert.equal(button('List in beta'),undefined);
  }finally{if(root)await act(async()=>root.unmount());close();}
 });
+
+test('the owner sees the approved refund amount and can verify a completed payout from Agreements',async()=>{
+ const {close}=setupDom();let root;
+ try {
+  let state=TB.seed(TB.newState());
+  const user={id:state.actorId,name:'Owner',profile:{networth:1e9}},customer='9000001';
+  const key='MockOwnerKey0001',at='2026-01-01T20:00:00.000Z';
+  const change=(op,fields={})=>applyAction(state,user.id,'islands',{op,id:'248',...fields});
+  state=change('register',{name:'Seaside',cost:200e6,owned:true});
+  state.islands.inventory[0].status='assigned';
+  state.islands.contracts.push({id:'248',customer,status:'active',signature:{by:customer,at},nextDueAt:at,
+    terms:{grandfathered:false,price:202e6,downRequired:100e6,down:100e6,regular:50e6,extra:0,refund:50,installment:50e6,days:50,
+      ...islandPaymentPlan(202e6,100e6,50e6,50)}});
+  state=change('requestRefund',{note:'Customer requested cancellation'});
+  const transport={ready:Promise.resolve(),getSavedKey:()=>key,canRestore:()=>true,hasSession:()=>true,notice:()=>'',diagnostics:()=>({}),request:async(path,body)=>{
+   assert.equal(path,'bank');
+   if(body){
+    assert.equal(body.action,'islands');
+    if(body.payload.op==='approveRefund'){
+     assert.equal(body.payload.amount,50e6);
+     state=applyAction(state,user.id,body.action,body.payload);
+    }else{
+     const refundId=state.islands.contracts[0].refund.id;
+     assert.deepEqual(body.payload,{op:'verifyRefund',id:'248',refundId,tradeId:'11901',key});
+     state=applyAction(state,user.id,body.action,body.payload,TB.today(),{islandRefund:{
+       reference:'torn-api-trade:11901',tradeId:'11901',lookupId:'11901',amount:50e6,completedAt:new Date().toISOString()
+     }});
+    }
+   }
+   return {...project(state,user.id),user};
+  }};
+  await act(async()=>{root=mount(document.getElementById('root'),{transport,bankOrigin:'https://bank.example',keyRole:'Lender',active:false,native:false});});
+  const click=async el=>act(async()=>{assert.ok(el);el.click();});
+  const button=label=>[...document.querySelectorAll('main button')].find(el=>el.textContent===label);
+  await click(document.querySelector('[data-bank-tab="Private Islands"]'));
+  await click(button('Agreements'));
+  const approval=button('Approve cancellation and refund').form;
+  approval.elements.note.value='Reviewed signed terms and all Torn payments';
+  await click(approval.elements.checked);
+  await click(button('Approve cancellation and refund'));
+  assert.match(document.querySelector('main').textContent,/Send a cash-only trade of \$50,000,000 to customer 9000001/);
+  const verification=button('Verify Torn refund payout');
+  verification.form.elements.tradeId.value='11901';
+  await click(verification);
+  assert.match(document.querySelector('main').textContent,/Refund paid and verified/);
+  assert.equal(button('Verify Torn refund payout'),undefined);
+ }finally{if(root)await act(async()=>root.unmount());close();}
+});

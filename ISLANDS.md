@@ -1,4 +1,4 @@
-# Private Islands in beta.106
+# Private Islands in beta.107
 
 The beta Worker and client use the existing bank endpoint and revision checks. Beta.102 adds customer applications and signing without a separate database migration.
 
@@ -47,4 +47,12 @@ The beta Worker and client use the existing bank endpoint and revision checks. B
 3. Use **Verify Torn ownership and close agreement** with the registered seller’s API key. The beta checks the exact property ID and its registered owner in Torn. An active Torn rental blocks verification.
 4. A successful check records one closure in the owner history, leaves the payment receipts available, and removes the transferred property from available stock. Customers can see the closure on their agreement. Their permanent VIP-PI eligibility remains in place.
 
-Dispute resolutions and refund payouts are later stages.
+## Cancel an agreement and verify the refund
+
+1. From **Agreements**, request cancellation and refund review. Staff with Refunds permission for the customer can send recommendations through the existing Review queue.
+2. The owner checks the calculation and resolves open payments, Torn rental offers, and any loan pledge before approval. For new terms, the quote uses eligible down and extra payments, then subtracts recovery once. For grandfathered terms, the owner records the original calculation and reconciles the opening pledge before approving.
+3. If the amount is disputed, put the payout on hold. The owner records a resolution before review or verification continues.
+4. Send the exact authorized amount as a cash-only Torn trade to the customer, using the displayed refund reference. Verify the completed trade from the agreement. The refund uses its own receipt record. The agreement closes immediately at approval if no payout is due.
+5. The closed agreement retains its payment and refund history. The property stays out of available inventory. VIP-PI eligibility earned through the first verified rental remains in place.
+
+The full dispute and appeals workflow is a later stage.
