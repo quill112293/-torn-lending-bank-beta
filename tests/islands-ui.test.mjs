@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {JSDOM} from 'jsdom';
 import TB from '../lib/engine.js';
+import {islandPaymentPlan} from '../lib/islands.js';
 import {applyAction,project} from '../lib/operations.js';
 
 const directory=await mkdtemp(join(process.cwd(),'node_modules/.bank-island-ui-'));
@@ -112,5 +113,40 @@ test('customer signs and can request catch-up from the agreement after a missed 
   await click(button('Request catch-up offer'));
   assert.equal(state.islands.contracts[0].catchUpRequests[0].status,'pending');
   assert.match(document.querySelector('main').textContent,/Catch-up request awaiting owner approval/);
+ }finally{if(root)await act(async()=>root.unmount());close();}
+});
+
+test('the owner can verify a cleared handover from Agreements and see it closed',async()=>{
+ const {close}=setupDom();let root;
+ try {
+  let state=TB.seed(TB.newState());
+  const user={id:state.actorId,name:'Owner',profile:{networth:1e9}},customer='9000001';
+  const key='MockOwnerKey0001',at='2026-01-01T20:00:00.000Z';
+  state=applyAction(state,user.id,'islands',{op:'register',id:'248',name:'Seaside',cost:1678000000,owned:true});
+  state.islands.inventory[0].status='assigned';
+  state.islands.contracts.push({id:'248',customer,status:'paid_in_full',signature:{by:customer,at},transferAfter:at,
+    terms:{grandfathered:false,price:200e6,downRequired:100e6,down:100e6,regular:50e6,extra:50e6,refund:50,installment:50e6,days:50,
+      ...islandPaymentPlan(200e6,100e6,50e6,50)}});
+  const transport={ready:Promise.resolve(),getSavedKey:()=>key,canRestore:()=>true,hasSession:()=>true,notice:()=>'',diagnostics:()=>({}),request:async(path,body)=>{
+   assert.equal(path,'bank');
+   if(body){
+    assert.equal(body.action,'islands');
+    assert.deepEqual(body.payload,{op:'verifyHandover',id:'248',key});
+    state=applyAction(state,user.id,body.action,body.payload,TB.today(),{islandHandover:{propertyId:'248',customer,source:'Torn property lookup'}});
+   }
+   return {...project(state,user.id),user};
+  }};
+  await act(async()=>{root=mount(document.getElementById('root'),{transport,bankOrigin:'https://bank.example',keyRole:'Lender',active:false,native:false});});
+  const click=async el=>act(async()=>{assert.ok(el);el.click();});
+  const button=label=>[...document.querySelectorAll('main button')].find(el=>el.textContent===label);
+  await click(document.querySelector('[data-bank-tab="Private Islands"]'));
+  await click(button('Agreements'));
+  assert.match(document.querySelector('main').textContent,/Paid in full · transfer pending/);
+  await click(button('Verify Torn ownership and close agreement'));
+  assert.match(document.querySelector('main').textContent,/Completed · ownership verified in Torn/);
+  assert.equal(button('Verify Torn ownership and close agreement'),undefined);
+  await click(button('Inventory'));
+  assert.match(document.querySelector('main').textContent,/Transferred · Customer 9000001/);
+  assert.equal(button('List in beta'),undefined);
  }finally{if(root)await act(async()=>root.unmount());close();}
 });

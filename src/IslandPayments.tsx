@@ -13,7 +13,7 @@ function submit(event, callback) {
 }
 
 export default function IslandPayments({agreement,role,busy,send,verify,demo,loans}) {
-  const {id,customer,sellerId,terms,signature,nextDueAt,status,tasks,renewal} = agreement;
+  const {id,customer,sellerId,terms,signature,nextDueAt,status,tasks,renewal,handover,handoverBlockers,transferAfter} = agreement;
   const payments = agreement.payments || [];
   const reports = agreement.paymentReports || [];
   const owner = role === 'owner';
@@ -22,23 +22,32 @@ export default function IslandPayments({agreement,role,busy,send,verify,demo,loa
   const downDue = terms.downRequired - terms.down;
   const period=renewal?.period;
   const paidInFull=status==='paid_in_full';
+  const transferred=status==='transferred';
   const ready=status==='active';
   const kind=ready?'renewal':downDue>0?'down':'firstRental';
   const amount=renewal?.offered?.amount??terms.installment;
   const days=renewal?.offered?.days??terms.days;
-  const canPay=!paidInFull&&(!ready||!!renewal&&(renewal.remaining>=amount||renewal.hasApprovedOffer));
+  const canPay=!paidInFull&&!transferred&&(!ready||!!renewal&&(renewal.remaining>=amount||renewal.hasApprovedOffer));
   const pending=reports.find(report=>report.kind===kind&&report.period===period&&report.status==='pending');
 
   return <>
     <h3>Rent-to-own agreement · Property #{id}{!borrower && <> · Customer {customer}</>}</h3>
-    <p><strong>{paidInFull?'Paid in Full · Transfer Pending':ready?'Active · first rental verified':'Awaiting first verified payment'}</strong></p>
+    <p><strong>{transferred?'Completed · ownership verified in Torn':paidInFull?'Paid in full · transfer pending':ready?'Active · first rental verified':'Awaiting first verified payment'}</strong></p>
     <dl>
       <dt>Purchase balance remaining</dt><dd>{cash(terms.price - terms.down - terms.regular - terms.extra)}</dd>
       <dt>Down payment verified</dt><dd>{cash(terms.down)}</dd>
       <dt>Rental payments verified</dt><dd>{cash(terms.regular)}</dd>
-      {nextDueAt && <><dt>Next payment due</dt><dd>{tornTime(nextDueAt)}</dd></>}
+      {ready && nextDueAt && <><dt>Next payment due</dt><dd>{tornTime(nextDueAt)}</dd></>}
     </dl>
-    {(ready||paidInFull)&&<p>Permanent VIP-PI eligibility earned. Your usual lending rules apply to each loan application.</p>}
+    {(ready||paidInFull||transferred)&&<p>Permanent VIP-PI eligibility earned. Your usual lending rules apply to each loan application.</p>}
+    {paidInFull&&<section className="stack">
+      <h4>Island handover</h4>
+      {(transferAfter||nextDueAt)&&<p>Recorded Torn rental ends {tornTime(transferAfter||nextDueAt)}.</p>}
+      {handoverBlockers?.length>0?<ul>{handoverBlockers.map(blocker=><li key={blocker}>{blocker}</li>)}</ul>:
+        <p>{owner?'After the handover in Torn, verify that property #'+id+' is owned by customer '+customer+'.':'The owner will verify the property’s new owner in Torn to complete your agreement.'}</p>}
+      {owner&&!demo&&!handoverBlockers?.length&&<button className="primary" disabled={busy} onClick={()=>verify({op:'verifyHandover',id})}>Verify Torn ownership and close agreement</button>}
+    </section>}
+    {handover&&<p>Torn confirmed customer {handover.customer} as the owner of property #{handover.propertyId} on {tornTime(handover.at)}.</p>}
     <IslandEquity {...{agreement,role,busy,send,verify,demo,loans}}/>
     <IslandCatchUp {...{agreement,role,busy,send}}/>
     {canPay&&<div className="stack" key={period||kind}>
@@ -87,7 +96,7 @@ export default function IslandPayments({agreement,role,busy,send,verify,demo,loa
       {reports.map(report=><div className="stack" key={report.id}>
         <p>{labels[report.kind]} · {report.status} · {tornTime(report.at)}</p>
         {report.evidence && <p>{report.evidence}</p>}{report.response && <p>{report.response}</p>}
-        {owner && report.status==='pending' && <form className="stack" onSubmit={event=>submit(event,fields=>send({
+        {owner && !transferred && report.status==='pending' && <form className="stack" onSubmit={event=>submit(event,fields=>send({
           op:'returnPaymentReport',id,kind:report.kind,period:report.period,reportId:report.id,evidence:fields.evidence
         }))}>
           <label className="field">Reason or evidence needed<textarea required maxLength={700} name="evidence"/></label>

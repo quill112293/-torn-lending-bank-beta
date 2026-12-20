@@ -27,6 +27,101 @@ async function call(env,path,body,session=token){
 }
 const persisted=env=>JSON.parse(env.DB.sqlite.prepare('SELECT data FROM bank_state WHERE id=?').get('main').data);
 
+test('the Worker verifies the exact island and its new owner, then closes the agreement once',async t=>{
+ const now=Date.UTC(2026,11,19,20);
+ t.mock.timers.enable({apis:['Date'],now});
+ const env=await fixture(),sqlite=env.DB.sqlite,customerSession='b'.repeat(64);
+ const stamp=new Date(now).toISOString(),key='MockOwnerKey0001';
+ sqlite.prepare('INSERT INTO allowed_members(torn_id,created_at,created_by) VALUES(?,?,?)').run(borrower,stamp,owner);
+ sqlite.prepare('INSERT INTO identities(id,torn_id,name,profile,verified_at) VALUES(?,?,?,?,?)').run('torn:'+borrower,borrower,'Customer','{}',stamp);
+ sqlite.prepare('INSERT INTO sessions(token_hash,torn_id,expires_at) VALUES(?,?,0)').run(await digest(customerSession),borrower);
+ const act=(payload,requestId,session=token,revision=persisted(env).revision)=>call(env,'bank',{action:'islands',payload,requestId,revision},session);
+ for(const [payload,requestId,session] of [
+  [{op:'register',id:'248',name:'Seaside',owned:true,cost:200e6},'handover-register',token],
+  [{op:'listing',id:'248',status:'listed'},'handover-list',token],
+  [{op:'apply',propertyId:'248',price:202e6,deposit:10.1e6,down:100e6,installment:50e6,days:50},'handover-apply',customerSession]
+ ]){
+  const result=await act(payload,requestId,session);
+  assert.equal(result.status,200,result.data.error);
+ }
+ const application=persisted(env).islands.applications[0];
+ const signed=await act({op:'sign',id:application.id,noticeVersion:1,acknowledge:true},'handover-sign',customerSession);
+ assert.equal(signed.status,200,signed.data.error);
+ let property={id:248,owner:{id:Number(borrower)},used_by:[]},lookups=0;
+ t.mock.method(globalThis,'fetch',async(url,options)=>{
+  assert.equal(options.headers.Authorization,'ApiKey '+key);
+  if(url.pathname==='/v2/user/basic')return Response.json({profile:{id:Number(owner)}});
+  if(url.pathname==='/v2/property/248/property'){
+   lookups++;
+   assert.equal(url.searchParams.get('timestamp'),String(Date.now()));
+   return Response.json({property});
+  }
+  const payoff=url.pathname==='/v2/user/92002/trade';
+  assert.ok(payoff||url.pathname==='/v2/user/92001/trade');
+  const description=payoff?persisted(env).islands.contracts[0].extraRequests[0].id:application.id;
+  return Response.json({trade:{id:payoff?92002:92001,description,completed_at:now/1000,user:{id:Number(owner)},
+    trader:{id:Number(borrower)},items:[{type:'Money',user_id:Number(borrower),details:{amount:payoff?52e6:100e6}}]}});
+ });
+ const down=await act({op:'verifyInitialPayment',id:'248',kind:'down',tradeId:'92001',key},'handover-down');
+ assert.equal(down.status,200,down.data.error);
+ const rental=await act({op:'recordRentalManually',id:'248',kind:'firstRental',completedAt:stamp.slice(0,19),
+  amount:50e6,days:50,reference:'handover-rental',checked:true,evidence:'Verified Torn rental'},'handover-rental');
+ assert.equal(rental.status,200,rental.data.error);
+ const extra=await act({op:'requestExtra',id:'248',amount:52e6},'handover-payoff-request',customerSession);
+ assert.equal(extra.status,200,extra.data.error);
+ const payoff=await act({op:'verifyExtraPayment',id:'248',tradeId:'92002',key,
+  intentId:extra.data.state.islands.contracts[0].extraRequests[0].id},'handover-payoff');
+ assert.equal(payoff.status,200,payoff.data.error);
+ const before=persisted(env),contract=before.islands.contracts[0];
+ assert.equal(contract.status,'paid_in_full');
+ const verify={op:'verifyHandover',id:'248',key};
+ const activeRental=await act(verify,'handover-early');
+ assert.equal(activeRental.status,400);
+ assert.match(activeRental.data.error,/rental ends/);
+ const denied=await act(verify,'handover-borrower',customerSession);
+ assert.equal(denied.status,400);
+ assert.match(denied.data.error,/only the island owner/i);
+ assert.equal(lookups,0);
+ t.mock.timers.setTime(Date.parse(contract.transferAfter)+1000);
+ for(const [tornProperty,expectedError,requestId] of [
+  [{id:249,owner:{id:Number(borrower)}},/different island/,'wrong-island'],
+  [{id:248,owner:{id:Number(owner)},used_by:[{id:Number(borrower)}]},/customer as the island owner/,'wrong-owner'],
+  [{id:248,owner:{id:Number(borrower)},rented_by:{id:42}},/active rental/,'still-rented']
+ ]){
+  property=tornProperty;
+  // Client-supplied ownership fields cannot substitute for the Torn response.
+  const rejected=await act({...verify,verifiedHandover:{propertyId:'248',customer:borrower}},requestId);
+  assert.equal(rejected.status,400);
+  assert.match(rejected.data.error,expectedError);
+  assert.deepEqual(persisted(env),before);
+ }
+ property={id:248,owner:{id:Number(borrower)},used_by:[]};
+ const closed=await act(verify,'finish-handover');
+ assert.equal(closed.status,200,closed.data.error);
+ const after=persisted(env),finished=after.islands.contracts[0];
+ assert.equal(after.revision,before.revision+1);
+ assert.equal(finished.status,'transferred');
+ assert.deepEqual(finished.handover,{propertyId:'248',customer:borrower,source:'Torn property lookup',by:owner,at:new Date().toISOString()});
+ assert.equal(after.islands.inventory[0].status,'transferred');
+ assert.equal(after.islands.history.filter(entry=>entry.op==='verifyHandover').length,1);
+ assert.deepEqual(finished.payments,contract.payments);
+ assert.deepEqual(after.ledger,before.ledger);
+ for(const [requestId,revision,status] of [
+  ['finish-handover',before.revision,200],['retry-handover-stale',before.revision,409],['retry-handover',after.revision,200]
+ ]){
+  const retry=await act(verify,requestId,token,revision);
+  assert.equal(retry.status,status,retry.data.error);
+  assert.deepEqual(persisted(env),after);
+ }
+ assert.equal(lookups,4);
+ const relist=await act({op:'listing',id:'248',status:'listed'},'handover-relist');
+ assert.equal(relist.status,400);
+ const receipt=await call(env,'bank',undefined,customerSession);
+ assert.equal(receipt.status,200,receipt.data.error);
+ assert.deepEqual(receipt.data.state.islands.contracts[0].handover,finished.handover);
+ assert.deepEqual(receipt.data.state.islands.inventory,[]);
+});
+
 test('authenticated old clients cannot activate or accept collateral through standalone endpoints',async()=>{
  const env=await fixture(),before=persisted(env),id=before.fundingRequests[0].id;
  const oldCollateral=await call(env,'collateral-check',{loanId:id,key:'never-used000000',tradeId:'1',checked:true});

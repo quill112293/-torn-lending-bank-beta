@@ -1,4 +1,4 @@
-# Private Islands in beta.105
+# Private Islands in beta.106
 
 The beta Worker and client use the existing bank endpoint and revision checks. Beta.102 adds customer applications and signing without a separate database migration.
 
@@ -40,4 +40,11 @@ The beta Worker and client use the existing bank endpoint and revision checks. B
 - Applying pledged value uses the lending system’s liquidation cutoff and records noncash loan credit. Purchase progress stays in place while the applied value becomes recovery. While recovery is outstanding, new borrowing requires owner approval.
 - Exact payoff stops renewal charges and shows whether collateral or recovery holds remain. Where a Torn rental is still in effect, the agreement shows when it ends. The saved grandfathered terms continue to govern imported agreements.
 
-Dispute resolutions, refund payouts and Torn ownership-transfer verification are later stages.
+## Complete the ownership handover
+
+1. Open the paid-in-full agreement and resolve any island recovery, collateral pledge, or pending extra payment shown under **Island handover**. Wait for the current Torn rental to end.
+2. Complete the ownership transfer in Torn. Staff with Agreements permission for the customer can submit evidence through the recommendation queue.
+3. Use **Verify Torn ownership and close agreement** with the registered seller’s API key. The beta checks the exact property ID and its registered owner in Torn. An active Torn rental blocks verification.
+4. A successful check records one closure in the owner history, leaves the payment receipts available, and removes the transferred property from available stock. Customers can see the closure on their agreement. Their permanent VIP-PI eligibility remains in place.
+
+Dispute resolutions and refund payouts are later stages.

@@ -1,4 +1,5 @@
 import {getIslandPaymentProof} from '../server/island-payment-proof.js';
+import {islandHandoverContext} from '../lib/island-handover.js';
 import {findLoanRecord,allLoanRecords} from '../lib/funding-lifecycle.js';
 import {tradeLoanEligible} from '../lib/collateral-trade.js';
 import {createServer} from '../server/context.js';
@@ -67,6 +68,19 @@ async function POST(req:Request){try{const u=await identity(req),a=await body(re
  if(a.action==='islands'&&['verifyInitialPayment','verifyExtraPayment'].includes(a.payload?.op)){
   verified={islandPayment:await getIslandPaymentProof(server,s,u.torn_id,a.payload)};
   delete a.payload.key;
+ }
+ if(a.action==='islands'&&a.payload?.op==='verifyHandover'){
+  const {contract,existing}=islandHandoverContext(s,u.torn_id,role(s,u.torn_id),a.payload.id,new Date().toISOString());
+  if(existing)return response(view(s,await withOwnFaction(s,u)));
+  const {key}=a.payload;
+  delete a.payload.key;
+  await rateLimit('island-handover:'+u.torn_id,6);
+  await ownKey(key,u.torn_id);
+  const {property}=await torn(key,'property/'+contract.id+'/property?timestamp='+Date.now());
+  TB.need(String(property?.id)===contract.id,'Torn returned a different island. Check the agreement’s property ID.');
+  TB.need(String(property.owner?.id)===contract.customer,'Torn does not list this agreement’s customer as the island owner.');
+  TB.need(property.rented_by==null,'Torn still reports an active rental on this island.');
+  verified={islandHandover:{propertyId:contract.id,customer:contract.customer,source:'Torn property lookup'}};
  }
  if(a.action==='apply'&&role(s,u.torn_id)==='borrower'){
  const p=u.profile;const fresh=Date.now()-Date.parse(p.checkedAt)<24*60*60*1000;

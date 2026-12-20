@@ -77,7 +77,7 @@ export default function Islands({state,role,act,busy,verify,demo}){
  <section className="card stack"><h2>{customer?'Available islands':'Island inventory'} · {db.inventory.length}</h2>
  {!db.inventory.length&&<p className="muted">No properties {customer?'listed':'registered'} yet.</p>}
  {db.inventory.map(p=>{const q=customer?p:quoteIsland(p.cost,db.settings);return <div className="card" key={p.id}><strong>{p.name} · #{p.id}</strong>
- {p.status==='assigned'?<p>Assigned · see original agreement</p>:<><p>{owner&&(p.reserved?'Reserved for signing':p.status)+' · '}{cash(q.price)} · {cash(q.deposit)} minimum down</p>
+ {p.status==='transferred'?<p>Transferred · Customer {p.transferredTo}</p>:p.status==='assigned'?<p>Assigned · see original agreement</p>:<><p>{owner&&(p.reserved?'Reserved for signing':p.status)+' · '}{cash(q.price)} · {cash(q.deposit)} minimum down</p>
  {owner&&<button className="secondary" disabled={busy||p.reserved} onClick={()=>send({op:'listing',id:p.id,status:p.status==='listed'?'private':'listed'})}>{p.status==='listed'?'Make private':'List in beta'}</button>}
  {customer&&<button className="secondary" onClick={()=>select(p.id)}>Apply for {p.name}</button>}</>}</div>})}</section>
  {property&&<IslandApplicationForm key={property.id+':'+property.price+':'+property.deposit} {...{property,send,busy}}/>}

@@ -8,7 +8,7 @@ function sendForm(event,callback) {
 }
 
 export default function IslandEquity({agreement,role,loans,busy,send,verify,demo}) {
-  const {id,customer,sellerId,status,balances,pledge,transferAfter}=agreement;
+  const {id,customer,sellerId,status,balances,pledge}=agreement;
   const [amount,setAmount]=useState('');
   const owner=role==='owner';
   const mayRequest=owner||role==='borrower';
@@ -28,8 +28,6 @@ export default function IslandEquity({agreement,role,loans,busy,send,verify,demo
       <dt>Recovery owed on this island</dt><dd>{cash(balances.recovery)}</dd>
       <dt>Total recovery owed across your islands</dt><dd>{cash(balances.accountRecovery)}</dd>
     </dl>
-    {status==='paid_in_full'&&<p>{balances.transferClear?'Collateral and recovery checks cleared.':'Clear this island’s recovery and collateral obligations before transfer.'}
-      {transferAfter&&' Current Torn rental ends '+transferAfter.slice(0,16).replace('T',' ')+' UTC.'}</p>}
     {mayRequest&&balances.payoff>0&&!pending&&<form className="stack" onSubmit={event=>sendForm(event,fields=>send({op:'requestExtra',id,amount:fields.amount}))}>
       <h4>Extra payment or exact payoff</h4>
       <p>Exact payoff from this agreement is <strong>{cash(balances.payoff)}</strong>. Extra payments clear recovery across your islands first.</p>
